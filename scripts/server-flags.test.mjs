@@ -8,8 +8,10 @@ const read = (relative) => readFile(new URL(relative, import.meta.url), "utf8");
 
 const {
   DEFAULT_DEV_MAX_OLD_SPACE_MB,
+  DEFAULT_BUILD_MAX_OLD_SPACE_MB,
   DEFAULT_PROD_MAX_OLD_SPACE_MB,
   DEV_ENV_DEFAULTS,
+  MAX_MAX_OLD_SPACE_MB,
   MIN_MAX_OLD_SPACE_MB,
   applyDevEnvDefaults,
   applyServerMemoryEnv,
@@ -124,4 +126,31 @@ test("dev's pressure budget sits at dev's heap ceiling", () => {
   // RSS-based valve quiet against a 1.5-2 GB Turbopack module graph; against a
   // managed measure it is a valve that never fires in dev at all.
   assert.equal(DEV_ENV_DEFAULTS.PI_WEB_MEMORY_BUDGET_MB, String(DEFAULT_DEV_MAX_OLD_SPACE_MB));
+});
+
+test("the production build gets its own ceiling, and npm run build goes through the launcher", async () => {
+  // A production webpack build is not a server: the module graph, the minifier and
+  // the `.next/cache/webpack` packs (1.8 GB measured) are live at once. Measured on
+  // the test-merge checkout, the bare `next build --webpack` died 31 s into
+  // "Creating an optimized production build" at V8's default ~4 GB heap ("Ineffective
+  // mark-compacts near heap limit", 4 087 MB), so the build needs a budget of its
+  // own - above the server's, and chosen, not the default.
+  const pkg = JSON.parse(await read("../package.json"));
+  // The Monaco clipboard patch runs first, then the launcher: bare `next build` is
+  // the unbounded-heap entry point this pins out.
+  assert.equal(pkg.scripts.build, "node scripts/patch-monaco-clipboard.mjs && node scripts/next-build.mjs");
+  assert.ok(DEFAULT_BUILD_MAX_OLD_SPACE_MB > DEFAULT_PROD_MAX_OLD_SPACE_MB, "the build heap is bigger than the server's");
+  assert.ok(DEFAULT_BUILD_MAX_OLD_SPACE_MB < MAX_MAX_OLD_SPACE_MB, "the ceiling stays a budget, not a machine dump");
+  assert.equal(maxOldSpaceMb("build", {}), DEFAULT_BUILD_MAX_OLD_SPACE_MB);
+  assert.equal(maxOldSpaceMb("build", { PI_WEB_MAX_OLD_SPACE_SIZE: "4096" }), 4096);
+  assert.equal(maxOldSpaceMb("build", { PI_WEB_MAX_OLD_SPACE_SIZE: "0" }), 0);
+  assert.equal(nodeOptionsWithServerMemory({}, "build"), `--max-old-space-size=${DEFAULT_BUILD_MAX_OLD_SPACE_MB}`);
+  // Two values for one flag make Node refuse to start: the operator's wins.
+  assert.equal(nodeOptionsWithServerMemory({ NODE_OPTIONS: "--max-old-space-size=1234" }, "build"), "--max-old-space-size=1234");
+  // The launcher writes the ceiling into NODE_OPTIONS - every child the build
+  // spawns inherits it - runs the webpack build, and exits with Next's exit code.
+  const launcher = await read("../scripts/next-build.mjs");
+  assert.match(launcher, /applyServerMemoryEnv\(\{ \.\.\.process\.env \}, "build"\)/);
+  assert.match(launcher, /"build", "--webpack"/);
+  assert.match(launcher, /child\.on\("exit"[\s\S]*process\.exit/);
 });

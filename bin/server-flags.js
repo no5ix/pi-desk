@@ -31,6 +31,15 @@
 
 const DEFAULT_DEV_MAX_OLD_SPACE_MB = 2048;
 const DEFAULT_PROD_MAX_OLD_SPACE_MB = 1536;
+// `next build` runs webpack in the CLI process. Without a ceiling it gets V8's
+// default (~4 GB on this machine): measured on the test-merge checkout, the
+// production build died 31 s into "Creating an optimized production build" with
+// "FATAL ERROR: Ineffective mark-compacts near heap limit" at 4 087 MB while the
+// filesystem-cache snapshot walked the tree (node::fs::AfterScanDir) over a 1.8 GB
+// `.next/cache/webpack`. A production build holds the whole module graph, the
+// minifier and the cache packs at once, so its budget is deliberately larger than
+// the server's; scripts/next-build.mjs is the launcher that applies it.
+const DEFAULT_BUILD_MAX_OLD_SPACE_MB = 8192;
 // Below this the server cannot hold one large transcript, and V8 spends its
 // time collecting. Above 64 GiB the flag stops being a budget at all.
 const MIN_MAX_OLD_SPACE_MB = 512;
@@ -41,7 +50,11 @@ const DISABLED_VALUES = new Set(["0", "off", "none", "default"]);
 
 /** The heap ceiling in MB for a mode, 0 when the flag is switched off. */
 function maxOldSpaceMb(mode, env = process.env) {
-  const fallback = mode === "dev" ? DEFAULT_DEV_MAX_OLD_SPACE_MB : DEFAULT_PROD_MAX_OLD_SPACE_MB;
+  const fallback = mode === "dev"
+    ? DEFAULT_DEV_MAX_OLD_SPACE_MB
+    : mode === "build"
+      ? DEFAULT_BUILD_MAX_OLD_SPACE_MB
+      : DEFAULT_PROD_MAX_OLD_SPACE_MB;
   const raw = (env.PI_WEB_MAX_OLD_SPACE_SIZE ?? "").trim();
   if (raw === "") return fallback;
   if (DISABLED_VALUES.has(raw.toLowerCase())) return 0;
@@ -117,6 +130,7 @@ function applyDevEnvDefaults(env = process.env) {
 
 module.exports = {
   DEFAULT_DEV_MAX_OLD_SPACE_MB,
+  DEFAULT_BUILD_MAX_OLD_SPACE_MB,
   DEFAULT_PROD_MAX_OLD_SPACE_MB,
   DEV_ENV_DEFAULTS,
   MAX_MAX_OLD_SPACE_MB,

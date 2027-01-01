@@ -50,7 +50,7 @@
     "ci:safe": "node scripts/reinstall-deps.mjs",
     "dev:stop": "node bin/runtime.mjs dev-stop",
     "dev:lan": "node scripts/lan-server.mjs dev",
-    "build": "node scripts/patch-monaco-clipboard.mjs && next build --webpack",
+    "build": "node scripts/patch-monaco-clipboard.mjs && node scripts/next-build.mjs",
     "start": "node scripts/start-server.mjs",
     "start:lan": "node scripts/lan-server.mjs start",
     "desktop:dev": "node scripts/desktop-dev.mjs --config src-tauri/tauri.dev.conf.json",
