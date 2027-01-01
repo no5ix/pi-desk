@@ -1270,7 +1270,7 @@ export function createSubagentController(
           };
         } catch (error) {
           const text = settledRunText(inner, stored);
-          const aborted = stored.abortRequested || request.signal?.aborted;
+          const aborted = stored.abortRequested;
           result = {
             ...initialRun,
             status: aborted ? "aborted" : "failed",
@@ -1460,10 +1460,10 @@ export function createSubagentController(
         const text = settledRunText(wrapper!.inner, stored);
         result = {
           ...initialRun,
-          status: stored.abortRequested || request.signal?.aborted ? "aborted" : "failed",
+          status: stored.abortRequested ? "aborted" : "failed",
           completedAt: new Date().toISOString(),
           ...(text ? { result: text } : {}),
-          ...(!stored.abortRequested && !request.signal?.aborted ? { error: errorMessage(error) } : {}),
+          ...(!stored.abortRequested ? { error: errorMessage(error) } : {}),
         };
       } finally {
         limiter?.restore();
