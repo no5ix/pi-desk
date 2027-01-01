@@ -42,7 +42,6 @@ function profile(overrides = {}) {
     loadSkills: true,
     loadExtensions: true,
     inheritContext: false,
-    runInBackground: true,
     enabled: true,
     ...overrides,
   };
