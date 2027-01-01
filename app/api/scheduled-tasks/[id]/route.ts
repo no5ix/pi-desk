@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { errorResponse, rejectUnsafeWrite, toTaskView } from "@/lib/scheduled-tasks/api";
 import { emitScheduledTaskEvent } from "@/lib/scheduled-tasks";
 import { applyTaskPatch } from "@/lib/scheduled-tasks/task-input";
+import { isSendLaterTask } from "@/lib/send-later";
 import { deleteTask, getTask, updateTaskIfIdle, isTaskRunActiveError } from "@/lib/scheduled-tasks/store";
 
 export const dynamic = "force-dynamic";
@@ -43,7 +44,7 @@ export async function PATCH(req: Request, { params }: Params) {
       return applyTaskPatch(task, patch, { now, otherNames: others });
     });
     if (!updated) return NextResponse.json({ error: "Task not found" }, { status: 404 });
-    emitScheduledTaskEvent({ type: "task_changed", taskId: id, targetSessionId: updated.targetSessionId ?? null });
+    emitScheduledTaskEvent({ type: "task_changed", taskId: id, targetSessionId: updated.targetSessionId ?? null, isSendLater: isSendLaterTask(updated) });
     return NextResponse.json({ task: toTaskView(updated, now) });
   } catch (error) {
     if (error instanceof Error && error.name === "StaleScheduledTaskUpdateError") {
