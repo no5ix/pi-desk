@@ -771,20 +771,39 @@ export function LogPanel({
   // column 17, and a fixed 76-pixel box would draw the last ten of them outside
   // it, where the reader sees a line that arrives from nowhere.
   // The panel's own width, so the graph and the subject split a phone panel
-  // without a timer: a ResizeObserver is the panel telling the graph to resize.
+  // without a timer. The File List fold changes this panel's width on every animation
+  // frame, but the graph does not need to be rebuilt at those intermediate widths.
+  // Keep the last settled graph width during that 240ms fold and read the final width
+  // once the File List panel's width transition ends. Real split/window resizes still
+  // update immediately, including a user dragging the Git split handle.
   const [panelWidth, setPanelWidth] = useState(0);
   useEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
-    setPanelWidth(element.clientWidth);
+    const readWidth = () => {
+      const width = element.clientWidth;
+      setPanelWidth((current) => (current === width ? current : width));
+    };
+    readWidth();
     if (typeof ResizeObserver === "undefined") return;
+    const fileTreePanel = element.ownerDocument.getElementById("file-tree-panel");
     const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      const width = entry?.contentRect.width ?? 0;
+      // The File List is a sibling of the Git view. Its fold makes this scroll box
+      // report a new width every frame; defer graph state updates until the fold lands.
+      if (fileTreePanel?.hasAttribute("data-fold")) return;
+      const width = entries[0]?.contentRect.width ?? element.clientWidth;
       setPanelWidth((current) => (current === width ? current : width));
     });
+    const onFileTreeFoldEnd = (event: Event) => {
+      if (event.target !== fileTreePanel || (event as TransitionEvent).propertyName !== "width") return;
+      readWidth();
+    };
+    element.ownerDocument.addEventListener("transitionend", onFileTreeFoldEnd, true);
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      element.ownerDocument.removeEventListener("transitionend", onFileTreeFoldEnd, true);
+    };
   }, []);
 
   const graphWidth = useMemo(() => {
