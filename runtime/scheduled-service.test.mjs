@@ -156,11 +156,11 @@ test("PI_WEB_DISABLE_SCHEDULER switches the clock off in the runtime too", async
 
 test("the runtime publishes Send Later preparation before admitting the prompt", async (t) => {
   const { handle, published, deps } = await setup(t, {
-    schedule: YEAR_2030,
+    schedule: { kind: "once", at: "2026-10-07T09:00:00.000Z" },
     name: "Send later · Review the commits",
   });
-  const started = await handle.runNow(ID(1));
-  await started.done;
+  await handle.tick();
+  await until(() => (published.some((event) => event.type === "run_finished") ? true : null), "the Send Later run to settle");
   const types = published.map((event) => event.type);
   assert.ok(types.indexOf("run_preparing") >= 0, "the active chat receives a preparation frame");
   assert.ok(types.indexOf("run_preparing") < types.indexOf("run_started"),
