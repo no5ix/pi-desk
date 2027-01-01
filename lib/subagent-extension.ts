@@ -295,7 +295,7 @@ export function createSubagentExtension(
             void execution.completion
               .then(async (run) => {
                 try {
-                  await runtime.notifyParent(run);
+                  await runtime.notifyParent?.(run);
                 } finally {
                   // notifyParent records the report-pending row after the child leaves the active run table.
                   refreshParentSubagentWatch();
