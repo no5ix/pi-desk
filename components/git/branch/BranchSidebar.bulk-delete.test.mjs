@@ -455,8 +455,8 @@ test("the batch is sequential, and one refresh for the whole batch", () => {
     "the row prints the refusal's first line through the shared warning item — the triangle, the words, and the tip a hover **or a tap** opens with the rest (2026-02, by request: the details must open on any device)");
   assert.match(gitUi, /<span className="git-status-warning" role="alert" \{\.\.\.anchorProps\}>\s*<GitWarningIcon \/>\s*<span className="git-status-item">\{text\}<\/span>/,
     "the shared item leads with the warning triangle and prints git's words after it");
-  assert.match(gitUi, /const anchorProps = tipCarriesNews[\s\S]*?\.closest\("\.git-status-action"\)/,
-    "a tip-bearing warning is a tap target on any device, and the row's own action button keeps its press");
+  assert.match(gitUi, /const pressOpensTip = tipCarriesNews \|\| !deviceCanHover\(\);\s*\n\s*const anchorProps = pressOpensTip[\s\S]*?\.closest\("\.git-status-action"\)/,
+    "the warning is a tap target on any device — on a phone, every warning, whose row cuts its words short (2026-02) — and the row's own action button keeps its press");
   assert.match(panel, /onStatusWarning=\{setBranchWarning\}/, "fed by the branch tree");
   assert.match(panel, /const \[branchWarning, setBranchWarning\] = useState<string \| null>\(null\);/, "kept in the panel's own state");
   assert.match(gitUi, /export function GitWarningIcon\(\) \{[\s\S]*?<path d="M8 2\.9 1\.9 13\.4h12\.2L8 2\.9Z" \/>/,

@@ -13,7 +13,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { scrollMovesAnchor } from "@/lib/menu-placement";
 import { GitRequestError } from "./git-api";
 import { takeEscape } from "@/hooks/useKeyboardShortcuts";
-import { TopbarTip, useTopbarTip } from "../TopbarTip";
+import { TopbarTip, useTopbarTip, deviceCanHover } from "../TopbarTip";
 
 /**
  * The panel's shared pieces. Menus use the application's `.app-menu` surface
@@ -534,7 +534,18 @@ export function GitStatusWarningItem({
   // A phone has no hover, so `hoverProps` alone left the row's whole answer unreachable there;
   // `hoverTapProps` is the app's tap-pins-the-tip rule, and the row's own action button keeps
   // its press: a tap on the button acts, a tap on the rest of the span opens the tip.
-  const anchorProps = tipCarriesNews
+  //
+  // On a phone **every** warning answers the tap (2026-02, by request: "on the mobile devices,
+  // all the warnings and errors on the git view panel's bottom status bar should be clickable
+  // to see the details tip, it should reuse the clicking or hovering over a error/warning on
+  // desktop devices logic"). A phone's foot row is a few dozen pixels wide and the words
+  // ellipsize, so there the one line the row prints is not the whole news even when git's
+  // answer is one line — the tip is where the cut sentence finishes. The tip is the same
+  // surface with the same tap-pins-the-tip rule the desktop's hover opens, reused, never a
+  // phone-only widget. A hovering device keeps the 2026-12 rule above: the tip opens only
+  // when it carries more than the row paints, because there the row shows its words whole.
+  const pressOpensTip = tipCarriesNews || !deviceCanHover();
+  const anchorProps = pressOpensTip
     ? {
         ...hoverTapProps,
         tabIndex: 0,
@@ -555,7 +566,7 @@ export function GitStatusWarningItem({
           </button>
         ) : null}
       </span>
-      {tipCarriesNews && pop.mounted
+      {pressOpensTip && pop.mounted
         ? createPortal(
           <TopbarTip tipId={tipId} pos={pos} tipRef={tipRef} closing={pop.closing}>
             <span className="app-topbar-tip-label">{title}</span>

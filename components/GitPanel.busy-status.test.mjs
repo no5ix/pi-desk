@@ -164,3 +164,24 @@ test("the foot row's refusal opens one tip, and never a native tooltip", () => {
   assert.match(ui, /const tipCarriesNews = tipBody\.trim\(\) !== text\.trim\(\);/,
     "and the tip itself opens only when it carries more than the row prints");
 });
+
+test("on a phone every foot-row warning is a press target for the same details tip", async () => {
+  // Reported (2026-02): "on the mobile devices, all the warnings and errors on the git view
+  // panel's bottom status bar should be clickable to see the details tip, it should reuse the
+  // clicking or hovering over a error/warning on desktop devices logic". The foot row's words
+  // ellipsize at the phone's width, so on a device with no hover the tip must answer a tap for
+  // **every** warning — including the one-line refusals whose tip the desktop suppresses, where
+  // the row itself is cut short.
+  const tipImport = ui.match(/import \{[^}]*\} from "\.\.\/TopbarTip";/);
+  assert.ok(tipImport && tipImport[0].includes("deviceCanHover"),
+    "the device question is asked of the tip's own rule, not a second media query");
+  assert.match(ui, /const pressOpensTip = tipCarriesNews \|\| !deviceCanHover\(\);/,
+    "the tip opens on a press when it carries news, and on any warning for a device that cannot hover");
+  assert.match(ui, /const anchorProps = pressOpensTip\b/, "the armed span is the press target");
+  assert.match(ui, /pressOpensTip && pop\.mounted/, "and the tip renders for the armed press");
+  assert.match(ui, /closest\("\.git-status-action"\)/,
+    "the row's own action button keeps its press: the tap on the button acts, the rest opens the tip");
+  const tip = await readFile(new URL("./TopbarTip.tsx", import.meta.url), "utf8");
+  assert.match(tip, /export function deviceCanHover\(\)/,
+    "the hover question is exported for reuse — one implementation across the app's tips");
+});

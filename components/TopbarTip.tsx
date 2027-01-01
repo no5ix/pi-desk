@@ -47,7 +47,7 @@ const COPIED_NOTICE_MS = 1400;
  * and the tip never mounts, which is the report "the tip still didn't show up when I click on
  * my mobile Safari".
  */
-function deviceCanHover(): boolean {
+export function deviceCanHover(): boolean {
   return typeof window !== "undefined" && typeof window.matchMedia === "function"
     && window.matchMedia("(hover: hover)").matches;
 }

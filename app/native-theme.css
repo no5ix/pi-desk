@@ -23544,9 +23544,11 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 /* A warning that carries its details in a tip is a press target on any device (2026-02, by
    request: "on any device, I should be able to click the error or warning on the git view
    bottom status bar to see its details, it should pop out the same tip as its hovering over
-   tip on the computer"). Only the tip-bearing span is given a `tabindex`
-   (`GitStatusWarningItem`, components/git/git-ui.tsx), so the pointer and the ring land on
-   the rows that can answer and never on a row whose tip was suppressed. */
+   tip on the computer"). The span is given a `tabindex` (`GitStatusWarningItem`,
+   components/git/git-ui.tsx) whenever its press opens a tip: on a hovering device only the
+   tip-bearing rows, so the pointer and the ring never land on a row whose tip was suppressed;
+   on a phone (`hover: none`) **every** warning wears it, because there the row's one line
+   ellipsizes and the tap is the only way to read it whole (2026-02, by request). */
 .git-status-warning[tabindex] {
   cursor: pointer;
 }
