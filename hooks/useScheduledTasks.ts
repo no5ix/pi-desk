@@ -7,6 +7,7 @@ import { subscribeAppEvent } from "@/lib/app-events/bus";
 import { nextRunningPollDelayMs, reconcileRunningTaskIds, runningPollNeeded, runningTaskIdsFromList } from "@/lib/scheduled-tasks/running-state";
 import type { ScheduledTaskEvent, ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { ScheduledTaskTargetRegistry } from "@/lib/scheduled-tasks/session-classification";
+import { isSendLaterTask } from "@/lib/send-later";
 import { errorMessage } from "@/lib/errors";
 
 export interface ScheduledTasksState {
@@ -212,7 +213,7 @@ export function upsertScheduledTask(task: ScheduledTaskView): void {
   const tasks = state.tasks.some((current) => current.id === task.id)
     ? state.tasks.map((current) => current.id === task.id ? task : current)
     : [...state.tasks, task];
-  taskTargets.register(task.id, task.targetSessionId);
+  taskTargets.register(task.id, task.targetSessionId, isSendLaterTask(task));
   reconcileObservedTaskSessions(task.id);
   setState({ tasks });
 }
