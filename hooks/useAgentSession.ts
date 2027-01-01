@@ -68,8 +68,6 @@ import {
   upsertExtensionUiRequest,
 } from "@/lib/extension-ui-queue";
 import {
-  CHAT_SCROLL_REATTACH_TOLERANCE,
-  CHAT_SCROLL_TAIL_TOLERANCE,
   createPayloadEstimator,
   getLiveFollowAttached,
   hasEarlierAfterPrepend,
@@ -956,10 +954,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const isNearBottomRef = useRef(true);
   const previousScrollTopRef = useRef(0);
   const liveFollowFrameRef = useRef<number | null>(null);
-  // The reader scrolled back to the tail and is gliding down to it. While the glide
-  // runs, stream-follow writes glide too, so the growing tail is chased smoothly
-  // instead of snapping the remaining distance at the first delta.
-  const followCatchUpRef = useRef(false);
   const executeBashRef = useRef<(command: string, excludeFromContext: boolean) => Promise<void> | undefined>(undefined);
   const handleNavigateRef = useRef<((entryId: string) => Promise<boolean>) | undefined>(undefined);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -3510,7 +3504,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           // streaming content; otherwise scrollIntoView may target stale layout.
           liveFollowFrameRef.current = requestAnimationFrame(() => {
             liveFollowFrameRef.current = null;
-            if (isNearBottomRef.current && !promptAnchorActiveRef.current) scrollToBottom(followCatchUpRef.current ? "smooth" : "auto");
+            if (isNearBottomRef.current && !promptAnchorActiveRef.current) scrollToBottom("auto");
           });
         }
         break;
@@ -5546,7 +5540,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const container = scrollContainerRef.current;
     if (container) {
       const { scrollTop, clientHeight, scrollHeight } = container;
-      const isAgentRunning = agentRunningRef.current;
+      // The tail is the only follow rule, running or not. A downward scroll that stops
+      // short of the tail leaves the view where the reader put it: the 96 px reattach
+      // band used to reclaim a detached viewport mid-run and pull it the last stretch
+      // to the bottom (the desktop jump, the mobile glide). The scroll-to-latest
+      // button is the explicit way back, and a viewport at the tail stays attached
+      // through the stream's growth.
       const wasAttached = isNearBottomRef.current;
       const isAttached = getLiveFollowAttached(
         wasAttached,
@@ -5554,26 +5553,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         scrollTop,
         clientHeight,
         scrollHeight,
-        isAgentRunning
-          ? CHAT_SCROLL_REATTACH_TOLERANCE
-          : CHAT_SCROLL_TAIL_TOLERANCE,
       );
       isNearBottomRef.current = isAttached;
-      if (isScrollAtTail(scrollTop, clientHeight, scrollHeight)) followCatchUpRef.current = false;
       previousScrollTopRef.current = scrollTop;
       const shouldShow = shouldShowScrollToLatest(scrollTop, clientHeight, scrollHeight);
       setShowScrollToBottom((previous) => (previous === shouldShow ? previous : shouldShow));
-      if (!wasAttached && isAttached && isAgentRunning) {
-        // The reader returned to the tail mid-run: glide the last stretch (up to the
-        // reattach tolerance) instead of teleporting — the snap read as a jump.
-        followCatchUpRef.current = true;
-        scrollToBottom("smooth");
-      } else if (!isAttached && liveFollowFrameRef.current !== null) {
+      if (!isAttached && liveFollowFrameRef.current !== null) {
         cancelAnimationFrame(liveFollowFrameRef.current);
         liveFollowFrameRef.current = null;
       }
     }
-  }, [scrollToBottom]);
+  }, []);
 
   // Load session on mount and whenever the stable ChatWindow changes identity.
   // AppShell deliberately keeps the component mounted so the composer does not flash.

@@ -504,8 +504,9 @@ if (!ASSERT_SCENARIOS.has(SCENARIO)) for (let shot = 0; shot < 24; shot += 1) {
 
 if (SCENARIO === "follow") {
   // Mid-run bottom-follow: the reader scrolls up, then wheels down and stops a little
-  // short of the bottom. Crossing the reattach line must GLIDE the last stretch -
-  // the old one-frame snap to the exact bottom read as a jump.
+  // short of the bottom. The near-tail zone must do NOTHING: no glide, no snap - the
+  // view stays where the wheel left it. (The removed 96 px reattach band pulled the
+  // last stretch to the bottom: a jump on desktop, a slow glide on mobile.)
   // Let the stream build a tall transcript first, then scroll up mid-run.
   await page.waitForTimeout(2600);
   await page.mouse.move(600, 420);
@@ -864,8 +865,10 @@ const summary = {
   animLog: (finalAnimLog ?? []).slice(0, 40),
   doublePromptFrames: doublePrompt,
   followGlide: (() => {
-    // The crossing that matters: the reader's wheel-down reattach after they scrolled
-    // up mid-run (the send-time tail state is not a reattach).
+    // The crossing the report tracks: the reader's wheel-down toward the tail mid-run
+    // after they scrolled up (the send-time tail state is not a crossing). With the
+    // reattach band removed the view must stay put: glideFrames counts how long the
+    // distance stayed out of the tail - a pull to the bottom would show as a short count.
     const up = samples.findIndex((s) => (s.dist ?? 0) > 350);
     const re = up >= 0
       ? samples.findIndex((s, i) => i > up && (s.dist ?? 1e9) < 96 && (samples[i - 1].dist ?? 1e9) >= 96)

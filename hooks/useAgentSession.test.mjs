@@ -945,7 +945,10 @@ test("keeps live following cancellable when the user scrolls away from the tail"
   assert.match(source, /const liveFollowFrameRef = useRef<number \| null>\(null\)/);
   assert.match(source, /const previousScrollTopRef = useRef\(0\)/);
   assert.match(source, /const wasAttached = isNearBottomRef\.current;[\s\S]*?const isAttached = getLiveFollowAttached\([\s\S]*?wasAttached,[\s\S]*?previousScrollTopRef\.current,[\s\S]*?scrollTop,[\s\S]*?clientHeight,[\s\S]*?scrollHeight/);
-  assert.match(scrollHandlerSource, /const isAgentRunning = agentRunningRef\.current;[\s\S]*?isAgentRunning\s*\? CHAT_SCROLL_REATTACH_TOLERANCE\s*:\s*CHAT_SCROLL_TAIL_TOLERANCE/);
+  // The tail is the only follow rule, running or not: the scroll handler has no
+  // running-agent tolerance widening and never scrolls the viewport itself. Scrolling
+  // near the bottom mid-run leaves the view where the reader put it.
+  assert.doesNotMatch(scrollHandlerSource, /CHAT_SCROLL_REATTACH_TOLERANCE|CHAT_SCROLL_TAIL_TOLERANCE|isAgentRunning|followCatchUpRef|scrollToBottom\(/);
   assert.match(source, /previousScrollTopRef\.current = scrollTop/);
   assert.match(scrollToBottomSource, /const container = scrollContainerRef\.current;\s*if \(!container\) return;/);
   assert.match(scrollToBottomSource, /container\.scrollTo\(\{ top: Math\.max\(0, container\.scrollHeight \+ pendingBandDelta\), behavior \}\);\s*previousScrollTopRef\.current = container\.scrollTop;/);
@@ -957,13 +960,14 @@ test("keeps live following cancellable when the user scrolls away from the tail"
   // stale at-tail reading, and the follow's scroll to the new bottom slides the prompt the
   // reader just sent off its pixels - the measured 41px jump at the phase line.
   assert.match(streamUpdateSource, /!pendingScrollToUserRef\.current && !promptAnchorActiveRef\.current && isNearBottomRef\.current && liveFollowFrameRef\.current === null/);
-  assert.match(streamUpdateSource, /requestAnimationFrame\(\(\) => \{[\s\S]*?liveFollowFrameRef\.current = null;[\s\S]*?if \(isNearBottomRef\.current && !promptAnchorActiveRef\.current\) scrollToBottom\(followCatchUpRef\.current \? "smooth" : "auto"\)/);
-  // The reader returning to the tail mid-run glides the last stretch ("smooth") and
-  // marks the catch-up, so the stream-follow writes glide too; the snap to the exact
-  // bottom read as a jump. Reaching the tail strictly ends the glide.
-  assert.match(scrollHandlerSource, /!wasAttached && isAttached && isAgentRunning[\s\S]*?followCatchUpRef\.current = true;\s*scrollToBottom\("smooth"\)/);
-  assert.match(scrollHandlerSource, /isScrollAtTail\(scrollTop, clientHeight, scrollHeight\)\) followCatchUpRef\.current = false/);
-  assert.match(source, /const followCatchUpRef = useRef\(false\)/);
+  // The follow pins the tail for a viewport already AT the tail: an instant write,
+  // never an animated chase. The "near bottom -> glide/snap to the bottom" behavior
+  // (the 96 px reattach band, the smooth catch-up, followCatchUpRef) is removed on
+  // purpose - desktop jump, mobile glide, both the reader's report. The
+  // scroll-to-latest button is the explicit way back.
+  assert.match(streamUpdateSource, /requestAnimationFrame\(\(\) => \{[\s\S]*?liveFollowFrameRef\.current = null;[\s\S]*?if \(isNearBottomRef\.current && !promptAnchorActiveRef\.current\) scrollToBottom\("auto"\)/);
+  assert.doesNotMatch(source, /followCatchUpRef/);
+  assert.doesNotMatch(source, /CHAT_SCROLL_REATTACH_TOLERANCE/);
   assert.match(scrollHandlerSource, /cancelAnimationFrame\(liveFollowFrameRef\.current\)/);
   assert.match(source, /previousScrollTopRef\.current = container\.scrollTop;\s*container\.addEventListener\("scroll", handleScrollPositionChange/);
   assert.doesNotMatch(source, /SCROLL_BOTTOM_THRESHOLD|completionScrollAllowedRef|ignoreProgrammaticScrollUntilRef/);
@@ -1299,7 +1303,7 @@ test("the stream follow never scrolls the pinned prompt row", () => {
   );
   assert.match(
     source,
-    /if \(isNearBottomRef\.current && !promptAnchorActiveRef\.current\) scrollToBottom\(followCatchUpRef\.current \? "smooth" : "auto"\);/,
+    /if \(isNearBottomRef\.current && !promptAnchorActiveRef\.current\) scrollToBottom\("auto"\);/,
     "the deferred follow re-checks the anchor at the frame, not only at the event",
   );
   // The ref tracks the state at every site, synchronously: a stream event between the click and

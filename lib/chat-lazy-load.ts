@@ -15,7 +15,6 @@ export const VISIBLE_PAGE_SIZE = 50;
 export const FIRST_PAINT_TAIL_TURNS = 12;
 
 export const CHAT_SCROLL_TAIL_TOLERANCE = 8;
-export const CHAT_SCROLL_REATTACH_TOLERANCE = 96;
 
 export function getVisibleRenderWindow(totalCount: number, visibleCount: number): {
   startIndex: number;
@@ -629,21 +628,27 @@ export function isScrollAtTail(
   return scrollTop + clientHeight >= scrollHeight - tolerance;
 }
 
+/**
+ * Whether the live stream follows the tail for the current viewport.
+ *
+ * Attached is the tail and only the tail (`CHAT_SCROLL_TAIL_TOLERANCE`): a view
+ * at the tail stays attached through the stream's growth, a scroll up detaches,
+ * and a detached view is never reclaimed by downward movement. The 96 px
+ * downward-reattach window this shipped with yanked a reader who scrolled near
+ * the bottom mid-run the last stretch to the bottom — a snap on desktop, a slow
+ * glide on mobile, both a surprise. The scroll-to-latest button is the explicit
+ * way back; the reader's own scroll to the tail re-attaches through the
+ * at-tail check above.
+ */
 export function getLiveFollowAttached(
   wasAttached: boolean,
   previousScrollTop: number,
   scrollTop: number,
   clientHeight: number,
   scrollHeight: number,
-  reattachTolerance = CHAT_SCROLL_REATTACH_TOLERANCE,
 ): boolean {
   if (isScrollAtTail(scrollTop, clientHeight, scrollHeight)) return true;
   if (scrollTop < previousScrollTop) return false;
-  if (
-    !wasAttached
-    && scrollTop > previousScrollTop
-    && isScrollAtTail(scrollTop, clientHeight, scrollHeight, reattachTolerance)
-  ) return true;
   return wasAttached;
 }
 
