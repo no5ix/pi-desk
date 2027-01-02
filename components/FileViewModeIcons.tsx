@@ -7,8 +7,7 @@
 // the words `File Mode`, a caret, and the views in a list whose rows carry these same marks. The
 // words stay where they are used: a row's label, its tooltip, and its accessible name.
 //
-// **One drawing, every place.** The `File Mode` button and its list share these paths. The artifact panel keeps its separate
-// Source/Preview controls.
+// **One drawing, every place.** The `File Mode` button and its list share these paths. ArtifactView has no mode toggle.
 //
 // The marks:
 //  - `preview` — the eye: the file rendered.
