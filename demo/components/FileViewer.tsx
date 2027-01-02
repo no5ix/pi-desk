@@ -1218,10 +1218,7 @@ function TextFileViewer({
   const lineCount = viewerContent.split("\n").length;
   const displayModes: DisplayMode[] = isDeletedDiff
     ? ["diff"]
-    : [
-        ...(hasPreview ? ["preview" as const] : []),
-        ...(hasGitDiff ? ["diff" as const] : []),
-      ];
+    : ["preview", ...(hasGitDiff ? ["diff" as const] : [])];
   const metadata = isDeletedDiff
     ? t("files.deleted")
     : `${language} · ${lineCount} lines · ${formatSize(data!.size)}`;
@@ -1360,7 +1357,7 @@ function TextFileViewer({
       >
         {effectiveDisplayMode === "diff" && hasGitDiff ? (
           <DiffView patch={gitDiff.patch!} />
-        ) : isHtml && effectiveDisplayMode === "preview" ? (
+        ) : isHtml && effectiveDisplayMode === "preview" && hasPreview ? (
           htmlScriptsEnabled && htmlHasScripts ? (
             <iframe
               key="html-preview-scripts"
@@ -1378,7 +1375,7 @@ function TextFileViewer({
               title={t("i18n.htmlPreview")}
             />
           )
-        ) : isMarkdown && effectiveDisplayMode === "preview" ? (
+        ) : isMarkdown && effectiveDisplayMode === "preview" && hasPreview ? (
           <div
             className="markdown-body markdown-file-preview"
             style={{ padding: "24px 32px" }}
