@@ -6756,14 +6756,9 @@ html:not(.dark) .session-item.is-selected .session-item-time {
      theme keeps the raised `--surface` (see `html.dark`), where the resting plate is 7% of
      light ink over a near-black page and the lit tab must be the lighter step. */
   --tab-plate-active: color-mix(in srgb, var(--text) 7%, transparent);
-  /* The border between two segments of a flush strip: the seam is the row's own
-     hairline ink, `--separator` — the same line the strip meets at its top edge (the
-     tab strip's divider, the file header's bottom border). The artifact panel's Source/Preview tabs sit directly under that line, so a seam mixed stronger
-     than it read as a grid drawn over the header: the verticals were darker than the
-     horizontal they met, and the strip looked boxed in rather than continued.
-     The dark theme's is a **deep** gray instead (see `html.dark`): there the plates are
-     7% white over a near-black page, so a light hairline seam reads as a lit edge and
-     the groove between two raised keys is the dark one. */
+  /* A flush segmented control uses the row's own hairline ink for its seam. A
+     stronger vertical edge reads as a grid drawn over the horizontal rule instead
+     of one continuous band. The dark theme uses a deep gray for the same reason. */
   --segment-seam: var(--separator);
   /* The Git strip's seam is its own ink, not the header's hairline. The Git tab rows
      (Commit / Shelf / Idea Shelf, Log / Commit) are glyph boxes on the panel's page, not
