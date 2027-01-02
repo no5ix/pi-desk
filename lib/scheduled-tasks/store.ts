@@ -111,6 +111,7 @@ export function claimTaskRun(
   runId: string,
   agentDir = getAgentDir(),
   runRecord?: ScheduledRun,
+  options: { lockTargetSession?: boolean } = {},
 ): boolean {
   if (!UUID_PATTERN.test(taskId) || !UUID_PATTERN.test(runId)) return false;
   if (runRecord && (runRecord.runId !== runId || runRecord.taskId !== taskId)) return false;
@@ -122,8 +123,14 @@ export function claimTaskRun(
     const targetSessionId = typeof runRecord?.targetSessionId === "string" && runRecord.targetSessionId
       ? runRecord.targetSessionId
       : null;
-    if (targetSessionId && targetSessionRunIsActiveLocked(targetSessionId, agentDir)) return false;
-    const targetPath = targetSessionId ? targetSessionLockPath(targetSessionId, agentDir) : null;
+    // Send Later tasks submit a steer into the existing session. The session wrapper serializes
+    // prompt admission; a target-session lock here would incorrectly serialize them through the
+    // preceding task's whole run lifetime and strand timers that expire during that run.
+    const lockTargetSession = options.lockTargetSession !== false;
+    if (targetSessionId && lockTargetSession && targetSessionRunIsActiveLocked(targetSessionId, agentDir)) return false;
+    const targetPath = targetSessionId && lockTargetSession
+      ? targetSessionLockPath(targetSessionId, agentDir)
+      : null;
     const taskPath = scheduledTasksFile(agentDir);
     const stored = runRecord ? readStored(taskPath) : null;
     const index = runRecord ? stored!.tasks.findIndex((task) => task.id === taskId) : -1;
