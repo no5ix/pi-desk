@@ -42,6 +42,7 @@ test("ensureGateway false skips gateway startup without taking gateway lifecycle
   const ensureRuntimeSource = runtimeSource.slice(start, end);
   assert.match(ensureRuntimeSource, /options\.ensureGateway !== false/);
   assert.match(ensureRuntimeSource, /ensureHostGateway\(\{ cwd, env, logPath \}\)/);
+  assert.match(ensureRuntimeSource, /catch \(error\) \{[\\s\\S]*gateway-host\\] could not start/);
   assert.doesNotMatch(ensureRuntimeSource, /stopOwnedHostGateway/);
 });
 
