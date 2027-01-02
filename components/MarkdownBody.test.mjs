@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
@@ -12,6 +13,15 @@ const jiti = createJiti(import.meta.url, {
 const { MarkdownBody } = await jiti.import("./MarkdownBody.tsx");
 const { normalizeDisplayMath, markdownPreviewRemarkPlugins, markdownPreviewRehypePlugins } = await jiti.import("../lib/markdown.ts");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
+const htmlPreviewSource = await readFile(new URL("./HtmlPreviewBlock.tsx", import.meta.url), "utf8");
+const demoHtmlPreviewSource = await readFile(new URL("../demo/components/HtmlPreviewBlock.tsx", import.meta.url), "utf8");
+
+test("HTML previews have a one-way Preview action and no Source toggle", () => {
+  for (const source of [htmlPreviewSource, demoHtmlPreviewSource]) {
+    assert.doesNotMatch(source, /i18n\.source|setShowPreview|>Source</);
+    assert.match(source, /setPreviewEnabled\(true\)/);
+  }
+});
 
 test("sandbox download anchors survive sanitization as local paths, never remote protocols", () => {
   const html = renderMarkdown("[下载](sandbox:/home/me/project/report%20%E5%8C%97.csv)");
