@@ -253,6 +253,6 @@ test("tail resize synchronization preserves an active message anchor", () => {
     source.indexOf("Streaming output can resize the transcript"),
     source.indexOf("// Two composers, and each owns its own draft."),
   );
-  assert.match(observer, /if \(scrollAnchorRef\.current\) \{\s*applyScrollAnchor\(container\);\s*return;\s*\}/);
+  assert.match(observer, /const anchor = scrollAnchorRef\.current;[\s\S]*?if \(anchor && Date\.now\(\) <= anchor\.until\) \{\s*applyScrollAnchor\(container\);\s*return;\s*\}[\s\S]*?if \(anchor\) scrollAnchorRef\.current = null;/);
   assert.match(observer, /syncScrollToTail\(\)/);
 });
