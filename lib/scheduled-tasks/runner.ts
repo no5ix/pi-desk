@@ -367,10 +367,8 @@ export async function executeRun(
       && typeof session.isRunning === "function"
       && session.isRunning() === true;
     queuedBehindRun = targetBusy;
-    // A live conversation page can now prepare the same optimistic row and entrance animation
-    // used by Send Now. This is presentation only: the scheduler remains the sole sender.
-    // Give the browser a short head start; with no page connected the unattended run still
-    // proceeds normally after this bounded grace period.
+    // A live conversation page may prepare the same optimistic row used by Send Now.
+    // This notification is non-blocking: the timer-expired steer is dispatched immediately.
     if (isSendLaterTask(task) && info.trigger !== "manual") {
       // Presentation is advisory only; a timer-expired prompt must be dispatched immediately.
       onPromptPreparing?.(sessionId);
