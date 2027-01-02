@@ -14,7 +14,7 @@ const [hookSource, chatSource] = await Promise.all([
 assert.ok(hookSource.includes("createTailFollowScheduler"), "the hook must use the tested frame scheduler");
 assert.ok(hookSource.includes("sessionHookMountedRef.current && sessionGenerationRef.current === generation"),
   "the production callback must reject stale session generations and unmounted hooks");
-assert.ok(chatSource.includes("new ResizeObserver(() => {") && chatSource.includes("syncScrollToTail();"),
+assert.ok(chatSource.includes("new ResizeObserver(() => {") && chatSource.includes("syncScrollToTail();") && chatSource.includes("observer?.observe(composer)"),
   "ChatWindow must reconcile tail geometry from transcript ResizeObserver");
 assert.ok(chatSource.includes("allowTailShrink: tailFollowAttachedRef.current"),
   "the production composer spacer must use the authoritative attached-to-tail state");

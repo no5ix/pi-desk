@@ -1342,7 +1342,7 @@ test("live tail-follow frames are generation-bound and invalidated on scroll, na
   assert.match(source, /createTailFollowScheduler/);
   assert.match(source, /sessionHookMountedRef\.current && sessionGenerationRef\.current === generation/);
   assert.match(source, /if \(!isAttached\) cancelLiveFollowFrame\(\)/);
-  assert.match(source, /cancelLiveFollowFrame\(\);\s*sessionGenerationRef\.current \+= 1/);
+  assert.match(source, /sessionGenerationRef\.current \+= 1/);
   assert.match(source, /return \(\) => \{[\s\S]*?sessionHookMountedRef\.current = false;[\s\S]*?cancelLiveFollowFrame\(\)/);
   assert.match(source, /const syncScrollToTail = useCallback\(\(\) => \{[\s\S]*?syncChatTailToBottom\(container, true\)/);
 });

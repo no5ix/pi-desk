@@ -1393,7 +1393,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // let a pending bubble leak into the next session's opening read.
     optimisticPendingMessageRef.current = null;
     optimisticUserMessageKeyRef.current = null;
-    cancelLiveFollowFrame();
     sessionGenerationRef.current += 1;
     if (previousIdentity && scrollContainerRef.current) {
       const container = scrollContainerRef.current;
