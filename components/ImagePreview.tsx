@@ -16,10 +16,10 @@ interface ImagePreviewProps {
  *  as "the user meant to turn the page". Below it, a press that ends where it began is
  *  a tap, and a tap on the image closes the overlay. */
 const SWIPE_MIN_PX = 40;
-/** A trackpad's momentum sends dozens of wheel events per gesture; they add up to one
- *  page turn, then a short rest before the next gesture is taken seriously. */
+/** A trackpad's momentum sends dozens of wheel events per gesture. Keep the gesture
+ *  locked until its event stream has gone quiet, rather than timing from its first turn. */
 const WHEEL_STEP_PX = 60;
-const WHEEL_COOLDOWN_MS = 360;
+const WHEEL_GESTURE_END_MS = 500;
 
 interface GalleryItem {
   src: string;
@@ -39,7 +39,7 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
   const [gallery, setGallery] = useState<GalleryItem[]>([{ src, alt }]);
   const swipeRef = useRef<{ x: number; y: number; id: number; target: HTMLImageElement } | null>(null);
   const swipedRef = useRef(false);
-  const wheelRef = useRef({ acc: 0, at: 0 });
+  const wheelRef = useRef({ acc: 0, lastEventAt: 0, locked: false });
   const [transitionDirection, setTransitionDirection] = useState<-1 | 0 | 1>(0);
   const isAnimatingRef = useRef(false);
   const transitionTimerRef = useRef<number | null>(null);
@@ -91,7 +91,7 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
     transitionTimerRef.current = null;
     isAnimatingRef.current = false;
     setTransitionDirection(0);
-    wheelRef.current = { acc: 0, at: 0 };
+    wheelRef.current = { acc: 0, lastEventAt: 0, locked: false };
     setGallery(collectGallery());
     setOpen(true);
   };
@@ -137,25 +137,44 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
     if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
   }, []);
 
-  // Trackpad momentum is one gesture, not a stream of page turns. The cooldown
-  // covers the full momentum tail, while the shared transition lock also arbitrates
-  // wheel input against pointer and keyboard navigation.
+  // A wheel gesture includes its momentum tail, even when events arrive after the
+  // image transition has finished. Keep consuming that tail until there has been a
+  // full quiet interval; a fixed cooldown from the first event can split one long
+  // trackpad flick into two page turns.
   useEffect(() => {
     if (!open) return;
     const dialog = dialogRef.current;
     if (!dialog) return;
     const onWheel = (event: WheelEvent) => {
-      if (count < 2 || isAnimatingRef.current) return;
-      if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+      if (count < 2 || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
       const now = Date.now();
-      if (now - wheelRef.current.at < WHEEL_COOLDOWN_MS) {
-        wheelRef.current.acc = 0;
+      const wheel = wheelRef.current;
+
+      if (wheel.locked) {
+        if (now - wheel.lastEventAt < WHEEL_GESTURE_END_MS) {
+          wheel.lastEventAt = now;
+          return;
+        }
+        // A new gesture starts only after the previous gesture's momentum has stopped.
+        wheel.acc = 0;
+        wheel.locked = false;
+      } else if (now - wheel.lastEventAt >= WHEEL_GESTURE_END_MS) {
+        wheel.acc = 0;
+      }
+      wheel.lastEventAt = now;
+
+      // Do not let a gesture that began during another navigation source fire late.
+      if (isAnimatingRef.current) {
+        wheel.acc = 0;
+        wheel.locked = true;
         return;
       }
-      wheelRef.current.acc += event.deltaX;
-      if (Math.abs(wheelRef.current.acc) < WHEEL_STEP_PX) return;
-      const direction = wheelRef.current.acc > 0 ? 1 : -1;
-      wheelRef.current = { acc: 0, at: now };
+
+      wheel.acc += event.deltaX;
+      if (Math.abs(wheel.acc) < WHEEL_STEP_PX) return;
+      const direction = wheel.acc > 0 ? 1 : -1;
+      wheel.acc = 0;
+      wheel.locked = true;
       step(direction);
     };
     dialog.addEventListener("wheel", onWheel, { passive: true });
