@@ -180,6 +180,35 @@ test("the waiting row's pill and its send-now, edit and × appear at the same ti
     "the reduced-motion reader gets the row at rest, no flight");
 });
 
+test("the Send click shows the pill, the time and the three actions in one beat; the swap rides in place", () => {
+  // The flow as told: click Send, the message and the time show up - and ONE SECOND LATER the
+  // send-now, edit and x show up "using a different animation". Expected: all of it on the
+  // click, on the same animation. Two halves:
+  // (a) the optimistic Creating row carries the task's FULL shape - the pill AND the three
+  //     round plates - from the first beat, the plates disabled until the task exists;
+  // (b) the row the create's answer swaps in is marked quiet and does not fly in again, so the
+  //     plates only lift their disable when the task lands.
+  const creatingAt = pendingSource.indexOf("export function SendLaterCreatingCard");
+  assert.notEqual(creatingAt, -1, "the optimistic Creating card is gone");
+  const nextExport = pendingSource.indexOf("export function", creatingAt + 10);
+  const creating = pendingSource.slice(creatingAt, nextExport === -1 ? undefined : nextExport);
+  assert.match(creating, /<SendLaterIconButton[\s\S]*?<SendNowIcon\s*\//, "the Creating row carries send-now from the first beat");
+  assert.match(creating, /<EditPromptIcon\s*\//, "the Creating row carries the pencil from the first beat");
+  assert.match(creating, /<SendLaterClearButton/, "the Creating row carries the x from the first beat");
+  assert.match(creating, /disabled/, "the plates are inert until the task exists");
+  assert.match(pendingSource, /suppressEntrance = false/, "the real card can suppress its own entrance");
+  assert.match(pendingSource, /"composer-send-later-row send-later-pending-row send-later-pending-row--quiet"/,
+    "the suppressed row takes the quiet class");
+  const quiet = cssRule(css, ".composer-prepare-row.is-open .send-later-pending-row--quiet");
+  assert.match(quiet, /animation: none/, "the swapped-in row rides in place: no second flight");
+  assert.match(source, /const sendLaterSwapBeat = sendLaterOptimistic === null && sendLaterPrevOptimisticRef\.current !== null;/,
+    "the swap beat is detected when the optimistic row leaves");
+  assert.match(source, /if \(sendLaterSwapBeat\) sendLaterQuietIdsRef\.current\.add\(task\.id\);/,
+    "a task that first joins on the swap beat is quiet for the life of this dock");
+  assert.match(source, /suppressEntrance=\{sendLaterQuietIdsRef\.current\.has\(task\.id\)\}/,
+    "the quiet mark reaches the card that replaces the Creating row");
+});
+
 function cssRule(haystack, selector) {
   const at = haystack.indexOf("\n" + selector + " {");
   assert.notEqual(at, -1, selector + " is gone from app/native-theme.css");

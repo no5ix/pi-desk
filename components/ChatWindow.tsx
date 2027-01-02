@@ -597,6 +597,28 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     [scheduledTasks, session?.id, runDeliveries, messages, isNew, newSessionCwd, sendNowInFlight, folderDockIds],
   );
 
+  // The create's answer replaces the optimistic Creating row with the real card in the same slot.
+  // The Creating row already shows the pill AND the three round plates (disabled), so the swap
+  // beat must not replay the row's entrance: the second flight, about a second after the click,
+  // is the report "the send now, edit and x show up 1 second later using a different
+  // animation". A task id that first joins on the beat the optimistic row leaves is quiet for
+  // the life of this dock; rows that arrive on their own (a second prompt queued, a task
+  // landing from another device) keep the entrance. Refs are written during render, idempotently:
+  // the quiet mark is a fact about the commit, and the class must never be applied in a LATER
+  // render — applying `animation` later starts it (the outbox rows' rule, components/ChatInput.tsx
+  // `useComposerBandSettled`).
+  const sendLaterSeenIdsRef = useRef<Set<string>>(new Set());
+  const sendLaterQuietIdsRef = useRef<Set<string>>(new Set());
+  const sendLaterPrevOptimisticRef = useRef(sendLaterOptimistic);
+  const sendLaterSwapBeat = sendLaterOptimistic === null && sendLaterPrevOptimisticRef.current !== null;
+  sendLaterPrevOptimisticRef.current = sendLaterOptimistic;
+  for (const task of pendingSendLater) {
+    if (!sendLaterSeenIdsRef.current.has(task.id)) {
+      sendLaterSeenIdsRef.current.add(task.id);
+      if (sendLaterSwapBeat) sendLaterQuietIdsRef.current.add(task.id);
+    }
+  }
+
   /**
    * The waiting row's pencil: the prompt's words, pictures and attached files come back to this
    * conversation's composer (the composer's own restore path) with the moment armed above the card,
@@ -3668,6 +3690,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
                 <SendLaterPendingCard
                   task={task}
                   locale={locale}
+                  suppressEntrance={sendLaterQuietIdsRef.current.has(task.id)}
                   onEdit={editScheduledPrompt}
                   // The page sends rows it can send into: a folder-targeted row (no conversation
                   // yet) and a row naming THIS conversation take the page's own send — the card

@@ -405,9 +405,18 @@ export function SendLaterPendingCard({
   locale,
   onEdit,
   onSendNow,
+  suppressEntrance = false,
 }: {
   task: ScheduledTaskView;
   locale?: string;
+  /**
+   * The row the create's answer replaces the optimistic Creating card with: that row already
+   * showed the pill and the three plates, so this one must NOT fly in again — the plates are
+   * already on screen and a second flight is "the buttons show up 1 second later with a
+   * different animation". The swap rides in place; only rows that arrive on their own keep
+   * the entrance. ChatWindow names the rows (quiet ids); the CSS carries the suppression.
+   */
+  suppressEntrance?: boolean;
   /**
    * Takes the prompt back into this conversation's composer to be rewritten. Answers whether the
    * box took it, and the task is deleted only after it did, so the words are never left with no
@@ -633,7 +642,12 @@ export function SendLaterPendingCard({
         ? t("chat.sendLaterPendingLabel", { time: label })
         : t("chat.sendLaterPendingLabelNoTime")}
     >
-      <div className="composer-send-later-row send-later-pending-row" data-picking={picking ? "true" : undefined}>
+      <div
+        className={suppressEntrance
+          ? "composer-send-later-row send-later-pending-row send-later-pending-row--quiet"
+          : "composer-send-later-row send-later-pending-row"}
+        data-picking={picking ? "true" : undefined}
+      >
         {canReschedule ? (
           <button
             type="button"
@@ -766,9 +780,15 @@ export function SendLaterPendingCard({
 /**
  * The waiting row for a Send Later prompt that is on its way to the scheduler: the
  * composer has cleared and folded, the prompt is animating into THIS row, and the create
- * response replaces the row with the real `SendLaterPendingCard` in the same slot. No
- * actions: there is no task to send now, edit, cancel, or reschedule yet - the pill is a
- * readout, and the dot is the breath of a create that has not come back.
+ * response replaces the row with the real `SendLaterPendingCard` in the same slot. The row
+ * shows the task's FULL shape from the first beat — the pill and the three round plates —
+ * with the plates disabled (there is no task to send now, edit, cancel, or reschedule yet)
+ * and the dot as the breath of a create that has not come back. The old row carried the
+ * pill alone, so the buttons appeared only when the response landed, about a second after
+ * the click and on a second flight; the reader's ask is that the message, the time and the
+ * buttons show up at the same time, on one animation. The swap keeps that shape (the real
+ * card suppresses its own entrance for the swap, ChatWindow's quiet ids), so the plates
+ * merely brighten from disabled to live when the task arrives.
  */
 export function SendLaterCreatingCard({ prompt, images, atMs, locale }: {
   prompt: string;
@@ -791,6 +811,28 @@ export function SendLaterCreatingCard({ prompt, images, atMs, locale }: {
           <span className="composer-send-later-pill-relative">{formatSendLaterRelative(atMs)}</span>
           <span className="send-later-pending-creating-dot" aria-hidden="true" />
         </span>
+        {/* The task's shape from the first beat: the same three plates the real card wears,
+            disabled — the task has no id yet, so no press can reach it. They appear WITH the
+            pill and the time, in the row's one entrance, and the swap only lifts the disable. */}
+        <SendLaterIconButton
+          onClick={() => {}}
+          label={t("chat.sendLaterPendingSendNow")}
+          disabled
+        >
+          <SendNowIcon />
+        </SendLaterIconButton>
+        <SendLaterIconButton
+          onClick={() => {}}
+          label={t("chat.sendLaterPendingEdit")}
+          disabled
+        >
+          <EditPromptIcon />
+        </SendLaterIconButton>
+        <SendLaterClearButton
+          onClick={() => {}}
+          label={t("chat.sendLaterPendingCancel")}
+          disabled
+        />
       </div>
       <div className="send-later-pending-bubble">
         {images.length > 0 ? (

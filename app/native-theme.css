@@ -15322,6 +15322,16 @@ html.native-desktop :is(
     animation: none;
   }
 }
+/* The swap is not an arrival. When the create's answer replaces the optimistic Creating row
+ * with the real card, the pill and the three plates are ALREADY on screen (the Creating row
+ * shows the task's full shape, plates disabled) — a row that flew in a second later reads as
+ * "the send now, edit and x show up 1 second later using a different animation". ChatWindow
+ * marks the replacing rows (quiet ids, components/ChatWindow.tsx) and this rule keeps them at
+ * rest: same specificity as the entrance rule and later in the sheet, so it wins, and the
+ * plates only lift their disable. Rows that arrive on their own keep the entrance. */
+.composer-prepare-row.is-open .send-later-pending-row--quiet {
+  animation: none;
+}
 /* The moment's field, opened under the waiting row's pill. It is the composer's own field with a
  * width of its own: the row lives in a column aligned to the reader's side, and the field's input
  * is 100% of whatever box it is given, so an unset width is a field as wide as the prompt's bubble. */
