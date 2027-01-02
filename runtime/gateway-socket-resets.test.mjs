@@ -265,7 +265,7 @@ test("a reset storm on reconnecting websockets is tolerated, and the tunnel pair
     assert.equal(closed, 12, "every tunnel's upstream side closed, exactly once each");
     // The idle clock saw every request finish: a leaked tunnel would hold the gateway's Next.js open.
     const status = client(gateway.port);
-    status.send("GET /__gateway/status HTTP/1.1\r\nHost: 127.0.0.1:" + String(gateway.port) + "\r\n\r\n");
+    status.send("GET /__gateway/status HTTP/1.1\r\nHost: 127.0.0.1:" + String(gateway.port) + "\r\nX-Pi-Gateway-Shutdown-Token: test-gateway-shutdown-token\r\n\r\n");
     for (let attempt = 0; attempt < 60; attempt += 1) {
       if (status.text().includes("activeRequests")) break;
       await sleep(50);
