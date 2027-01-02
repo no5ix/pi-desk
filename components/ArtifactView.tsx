@@ -85,8 +85,8 @@ export function ArtifactView({ identifier, title, versions, versionRequest, onFi
   const previewable = Boolean(version && version.type !== "code");
   const held = Boolean(holdActiveContent && version && artifactHasActiveContent(version));
   const frameKind = version && (version.type === "html" || version.type === "svg" || version.type === "react") ? version.type : null;
-  // A page that is still being written is drawn as it grows, unless the user
-  // asked for the source or it cannot be drawn faithfully yet (lib/html-preview-stream.ts).
+  // A page that is still being written is drawn as it grows when the active-content
+  // safety hold permits it and the stream renderer can represent it faithfully.
   const streamKind = generating && version && (frameKind === "html" || frameKind === "svg") && canStreamPreview(frameKind, version.content) ? frameKind : null;
   // Historical active content stays inert; there is no Source/Preview switch.
   const streaming = Boolean(streamKind) && !held;
