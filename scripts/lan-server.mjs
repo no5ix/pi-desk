@@ -91,8 +91,10 @@ try {
 // port remains 30142 unless the caller explicitly chose it for the public listener.
 let nextPort;
 try {
-  const firstInternalPort = Number(publicPort) === 30142 ? 30143 : 30142;
-  nextPort = await resolveServerPort({ env: {}, host: "127.0.0.1", startPort: firstInternalPort });
+  nextPort = await resolveServerPort({ env: {}, host: "127.0.0.1", startPort: 30142 });
+  if (Number(nextPort) === Number(publicPort)) {
+    nextPort = await resolveServerPort({ env: {}, host: "127.0.0.1", startPort: Number(publicPort) + 1 });
+  }
 } catch (error) {
   fail(`could not allocate a private Next.js port: ${error instanceof Error ? error.message : String(error)}`);
 }
