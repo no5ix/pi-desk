@@ -14,7 +14,7 @@ import { ArtifactTypeIcon, ARTIFACT_TYPE_LABEL } from "./ArtifactCard";
 import { HtmlPreviewErrorBar, formatPreviewErrors } from "./HtmlPreviewErrorBar";
 import { MarkdownBody } from "./MarkdownBody";
 import { CodeBlock, MermaidBlock } from "./MermaidBlock";
-import { ArtifactSourceIcon, FileViewModeIcon } from "./FileViewModeIcons";
+
 
 export interface ArtifactViewProps {
   identifier: string;
@@ -27,10 +27,7 @@ export interface ArtifactViewProps {
   onFix?: (text: string) => boolean;
   /** Puts a page's `sendPrompt` text in the composer; the page's request is dropped without it. */
   onPrompt?: (text: string) => boolean;
-  /**
-   * Show the source of scripted content until the user picks Preview. For
-   * surfaces that open history, which must not run code on their own.
-   */
+  /** Keep active content inert on surfaces that open historical artifacts. */
   holdActiveContent?: boolean;
   /** Extra words for the toolbar meta line of the shown version. */
   versionNote?: (index: number) => string | null;
@@ -63,17 +60,15 @@ export const ARTIFACT_TOOLBAR_ICON = {
 const ICON = ARTIFACT_TOOLBAR_ICON;
 
 /**
- * One artifact with its versions: toolbar, preview or source, error bar. It
- * follows the newest version unless the user picked an older one, so an
- * artifact that is being regenerated updates in place. The toolbar is
- * FileViewer's (same classes), so it reads like a file tab. Used by the
- * right-panel tab and the Artifacts page.
+ * One artifact with its versions: toolbar, preview, error bar. It follows
+ * the newest version unless the user picked an older one, so an artifact that
+ * is being regenerated updates in place. The toolbar is FileViewer's (same
+ * classes), so it reads like a file tab. Used by the right-panel tab and the
+ * Artifacts page.
  */
 export function ArtifactView({ identifier, title, versions, versionRequest, onFix, onPrompt, holdActiveContent = false, versionNote, renderControls, emptyMessage }: ArtifactViewProps) {
   const { t } = useI18n();
   const [pinnedIndex, setPinnedIndex] = useState<number | null>(null);
-  // null: the default for the version (source when held, else preview).
-  const [showSource, setShowSource] = useState<boolean | null>(null);
   const [copied, setCopied] = useState(false);
   const frameRef = useRef<HTMLIFrameElement>(null);
 
@@ -93,9 +88,10 @@ export function ArtifactView({ identifier, title, versions, versionRequest, onFi
   // A page that is still being written is drawn as it grows, unless the user
   // asked for the source or it cannot be drawn faithfully yet (lib/html-preview-stream.ts).
   const streamKind = generating && version && (frameKind === "html" || frameKind === "svg") && canStreamPreview(frameKind, version.content) ? frameKind : null;
-  const streaming = Boolean(streamKind) && showSource !== true;
-  const sourceVisible = (showSource ?? held) || (generating && !streaming) || !previewable;
-  const framed = Boolean(frameKind && !sourceVisible && !streaming);
+  // Historical active content stays inert; there is no Source/Preview switch.
+  const streaming = Boolean(streamKind) && !held;
+  const showCode = held || (generating && !streaming) || !previewable;
+  const framed = Boolean(frameKind && !showCode && !streaming);
   const options = useHtmlPreviewOptions(`${identifier}:${index}:${framed ? 1 : 0}:${generating ? "generating" : version?.content.length ?? 0}`);
 
   const runtimeState = usePreviewRuntime(framed && frameKind === "react");
@@ -187,29 +183,7 @@ export function ArtifactView({ identifier, title, versions, versionRequest, onFi
               </button>
             </span>
           )}
-          {previewable && (
-            <div className="file-viewer-mode-switch" aria-label={t("i18n.fileViewMode")}>
-              {([false, true] as const).map((source) => {
-                const active = (sourceVisible && !streaming) === source;
-                const label = source ? t("i18n.source") : t("i18n.preview");
-                return (
-                  <button
-                    key={String(source)}
-                    type="button"
-                    className="file-viewer-mode-button"
-                    aria-pressed={active}
-                    aria-label={label}
-                    disabled={generating && !source && !streamKind}
-                    title={generating && !source ? t("i18n.previewAfterStreaming") : label}
-                    onClick={() => setShowSource(source)}
-                  >
-                    {source ? <ArtifactSourceIcon /> : <FileViewModeIcon mode="preview" />}
-                    <span className="file-viewer-mode-label">{label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+
           {renderControls?.(index)}
           <button
             type="button"
@@ -256,7 +230,7 @@ export function ArtifactView({ identifier, title, versions, versionRequest, onFi
             label={t("artifacts.generating")}
             className={`artifact-panel-frame${htmlPreviewFollowsTheme(streamKind, version.content) ? " is-themed" : ""}`}
           />
-        ) : sourceVisible ? (
+        ) : showCode ? (
           <CodeBlock code={version.content} lang={version.lang} isStreaming={generating} />
         ) : srcDoc ? (
           <iframe
