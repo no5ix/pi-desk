@@ -53,18 +53,34 @@ page.on("pageerror", error => errors.push(error.message));
 try {
   await page.goto(base, { waitUntil: "domcontentloaded" });
   const transcript = page.locator(".transcript");
+  // Do not race React's passive effect: the fixture publishes readiness only
+  // after its ResizeObservers and event listeners have been installed.
+  await page.waitForFunction(() => window.__fixture?.ready === true);
   await page.waitForFunction(() => {
     const el = document.querySelector(".transcript");
     return el && Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1;
   });
 
   await page.evaluate(() => window.__fixture.streamAndResize(5, 184));
-  await page.waitForFunction(() => {
-    const el = document.querySelector(".transcript");
-    return el && Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1
-      && document.querySelectorAll(".message").length === 23
-      && document.querySelector(".composer").getBoundingClientRect().height >= 180;
-  });
+  await page.waitForFunction(() => document.querySelectorAll(".message").length === 23
+    && document.querySelector(".composer").getBoundingClientRect().height >= 180);
+  try {
+    await page.waitForFunction(() => {
+      const el = document.querySelector(".transcript");
+      return el && Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1;
+    }, { timeout: 5000 });
+  } catch (error) {
+    const geometry = await transcript.evaluate(el => ({
+      top: el.scrollTop,
+      max: el.scrollHeight - el.clientHeight,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      composerHeight: document.querySelector(".composer")?.getBoundingClientRect().height,
+      spacerHeight: document.querySelector(".composer-spacer")?.getBoundingClientRect().height,
+      messageCount: document.querySelectorAll(".message").length,
+    }));
+    throw new Error(`composer growth did not settle at the tail: ${JSON.stringify(geometry)}`, { cause: error });
+  }
   const grownTail = await transcript.evaluate(el => ({ top: el.scrollTop, max: el.scrollHeight - el.clientHeight }));
   assert.ok(Math.abs(grownTail.max - grownTail.top) <= 1,
     `attached reader lost the tail during streaming/composer growth: ${JSON.stringify(grownTail)}`);
