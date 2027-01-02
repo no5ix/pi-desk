@@ -537,16 +537,27 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
         return;
       }
       shutdownRequested = true;
+      let shutdownFallback: ReturnType<typeof setTimeout> | null = null;
       const beginShutdown = () => {
         if (shutdownStarted) return;
         shutdownStarted = true;
+        if (shutdownFallback) clearTimeout(shutdownFallback);
         void closeGateway().catch((error) => log("gateway shutdown failed: " +
           (error instanceof Error ? error.message : String(error)), "ERROR"));
       };
       response.writeHead(202, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-      // Finish is the normal path; close also handles a caller that disconnects before the
-      // acknowledgement can be flushed, avoiding a permanently half-closed gateway.
-      response.once("finish", beginShutdown);
+      // Prefer the socket closing after the acknowledgement is delivered. A bounded fallback
+      // still shuts down if a local caller reuses a keep-alive connection or disconnects oddly.
+      response.once("finish", () => {
+        const socket = response.socket;
+        if (!socket || socket.destroyed) {
+          beginShutdown();
+          return;
+        }
+        socket.once("close", beginShutdown);
+        shutdownFallback = setTimeout(beginShutdown, 1_500);
+        shutdownFallback.unref?.();
+      });
       response.once("close", beginShutdown);
       response.end(JSON.stringify({ stopping: true }));
       return;
