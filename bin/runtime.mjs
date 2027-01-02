@@ -610,13 +610,13 @@ function legacyGatewayPid(port, cwd) {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     });
-    const pids = [...new Set(output.split(/\\s+/).map(Number).filter((pid) => Number.isInteger(pid) && pid > 0))];
+    const pids = [...new Set(output.split(/\s+/).map(Number).filter((pid) => Number.isInteger(pid) && pid > 0))];
     for (const pid of pids) {
       const cwdOutput = execFileSync("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
       });
-      const actualCwd = cwdOutput.split(/\\r?\\n/).find((line) => line.startsWith("n"))?.slice(1);
+      const actualCwd = cwdOutput.split(/\r?\n/).find((line) => line.startsWith("n"))?.slice(1);
       if (actualCwd !== expectedCwd) continue;
       const command = execFileSync("ps", ["-p", String(pid), "-o", "command="], {
         encoding: "utf8",
