@@ -2571,6 +2571,11 @@ html.dark {
   --vscode-list-active-foreground: var(--editor-fg);
   --vscode-list-hover-background: #47526640;
   --vscode-list-highlight-foreground: var(--editor-cursor);
+  /* The editor's context menu is the palette's plate, so its rows carry the
+     palette's ink: the menu labels read `var(--vscode-menu-foreground)`, and with
+     no menu colors in the theme they fell back to Monaco's default white. */
+  --vscode-menu-foreground: var(--editor-fg);
+  --vscode-menu-selection-foreground: var(--editor-fg);
   --vscode-panel-background: var(--editor-bg);
   --vscode-panel-border: var(--editor-border);
   --vscode-scrollbar-shadow: #000000;
@@ -26014,6 +26019,17 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   width: 100%;
   flex: 1 1 auto;
   min-height: 0;
+}
+
+/* The gutter numbers sit at the panel's left border. Monaco right-aligns them
+   across the whole `lineNumbersMinChars` box (the record's 3), so a short file's
+   two-digit numbers float a full character in from the edge while the read view's
+   numbers and the file panel's rows all start at the leading edge. The baseline
+   is Monaco's own `.monaco-editor .margin-view-overlays .line-numbers {
+   text-align: right }` (editor.css), so the app's rule carries one more class.
+   Scoped to the Edit panel: the diff pane's gutters keep Monaco's alignment. */
+.code-editor-monaco .monaco-editor .margin-view-overlays .line-numbers {
+  text-align: left;
 }
 
 /* The editor's own failure row. Monaco builds every editor contribution inside
