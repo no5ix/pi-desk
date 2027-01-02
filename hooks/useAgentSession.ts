@@ -5880,7 +5880,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       behavior: "instant",
     });
     previousScrollTopRef.current = container.scrollTop;
-  }, []);
+  }, [cancelLiveFollowFrame]);
 
   const scrollUserMsgToTop = useCallback(() => {
     const container = scrollContainerRef.current;
@@ -5894,7 +5894,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     isNearBottomRef.current = true;
     previousScrollTopRef.current = targetTop;
     container.scrollTo({ top: targetTop, behavior: "auto" });
-  }, []);
+  }, [cancelLiveFollowFrame]);
 
   const handleScrollPositionChange = useCallback(() => {
     const container = scrollContainerRef.current;
@@ -5920,7 +5920,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setShowScrollToBottom((previous) => (previous === shouldShow ? previous : shouldShow));
       if (!isAttached) cancelLiveFollowFrame();
     }
-  }, []);
+  }, [cancelLiveFollowFrame]);
 
   // Load session on mount and whenever the stable ChatWindow changes identity.
   // AppShell deliberately keeps the component mounted so the composer does not flash.
