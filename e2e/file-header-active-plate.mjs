@@ -7,15 +7,15 @@ import { chromium } from "playwright";
  * What a file header's controls wear when they are **on**, measured in a browser.
  *
  * The row's controls are the document's switches: the **one `File Mode` button** that picks
- * between `<>` Source, the eye Preview, the `−+` Diff and the pencil Edit, and beside it the
+ * between Preview, Diff and Edit, and beside it the
  * outline's toggle — each naming an open view: a rendering, or the outline column that stands
- * beside the text. The ask (2026-12, third pass) puts the four views in one button at the row's
+ * beside the text. The ask (2026-12, third pass) puts the supported views in one button at the row's
  * rightmost spot, and splits what it wears from the outline's toggle:
  *
  *  - the `File Mode` button is **plate-free**: the header's page at rest, the pointer's plate
  *    under the cursor, no plate while its list is open, and the row's **accent ink** on its
- *    glyph there. The strip's four filled boxes read as four controls and cost the row ~120px;
- *    one button whose leading glyph is the current view's mark says the same in one box, and
+ *    glyph there. The old strip of filled boxes read as separate controls and cost the row ~120px;
+ *    one button names the current view in one compact control, and
  *    picking a row in its list moves that glyph to the chosen view;
  *  - the **outline's toggle** is the row's one plate-paying switch. In the dark theme it is the
  *    **raised** surface, lighter than the column it opens — over the editor's near-black a film
@@ -31,7 +31,7 @@ import { chromium } from "playwright";
  *    **nothing** after a pick, and it lifts to the pointer's plate under the cursor;
  *  - its glyph is the row's resting ink at rest and the row's accent while the list is open
  *    (under the cursor included), so the open state is something the closed one is not;
- *  - its list offers the file's views with one row checked and every row carrying its glyph,
+ *  - its list offers the file's supported views with one row checked,
  *    and picking a row moves the button's mark to that view;
  *  - the open outline's toggle keeps no plate in the light theme, answers the cursor in both
  *    themes, and the closed toggle keeps none, as does the outline's **fold** button in every

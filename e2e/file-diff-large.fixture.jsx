@@ -13,7 +13,7 @@ import { FileViewer } from "../components/FileViewer";
  * `/api/git/diff` answers the way the server answers for a file past the patch's
  * size cap: the two sides, and **no patch**. That is the shape the Diff tab used
  * to throw away — the viewer accepted an answer only when it carried a patch —
- * and the tab then fell through to the Source view's DOM: 24,000 rows of the
+ * and the tab then fell through to the old read-only renderer's DOM: 24,000 rows of the
  * technology the Diff tab was replaced to escape, which is the report that the
  * tab "is very laggy, and it didn't use Monaco's diff editor".
  *
@@ -225,9 +225,8 @@ window.__report = () => ({
   lines: document.querySelectorAll(".monaco-diff-editor .view-lines .view-line").length,
   inserts: document.querySelectorAll(".monaco-diff-editor .line-insert").length,
   deletes: document.querySelectorAll(".monaco-diff-editor .line-delete").length,
-  // The regression's signature: the Source tab's column of rows, painted inside
-  // the Diff tab.
-  sourceRows: document.querySelectorAll(".file-source-view, .file-source-line, .file-viewer-content .token").length,
+  // The removed read-only renderer must never be mounted alongside the Diff editor.
+  legacyRendererNodes: document.querySelectorAll(".file-source-view, .file-source-line").length,
   // And the other way the answer went missing: a refusal, or the empty state, on
   // a file the repository says is modified.
   diffDenied: document.querySelectorAll(".file-diff-denied, .file-diff-empty").length,

@@ -16,7 +16,7 @@
 //
 // The set also carries the header's **Save** chip mark (the disk): the same 24-unit box,
 // the same stroke, so the chip at the row's leading edge is drawn by the same hand as the
-// tabs beside it.
+// File Mode control beside it.
 //
 // Drawn on the row's 24-unit box with round caps, the same stroke language as the mention,
 // the wrap and the outline glyphs beside the header's one view button.

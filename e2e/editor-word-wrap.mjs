@@ -7,9 +7,8 @@ import { chromium } from "playwright";
 /**
  * The header's word-wrap button, in the `Edit` tab, in a real Monaco.
  *
- * The reader's report this pins: the button wrapped the `Source` view and did
- * nothing in `Edit`. The read view wraps in CSS, so it never depended on the
- * editor; the Edit tab is Monaco, and Monaco was handed the tab's toggle at
+ * The regression this pins: the button reported a change in `Edit`, but Monaco's
+ * text did not wrap. The Edit tab is Monaco, and Monaco was handed the tab's toggle at
  * creation and then had the Settings record written over it a tick later by the
  * editor registry — the record's `editor.wordWrap: "off"` winning, silently, every
  * time. So this measures the editor's own painted rows, not a class name.
@@ -154,7 +153,7 @@ await page.waitForSelector(".monaco-editor", { timeout: 30_000 });
 const opened = await settle("true");
 assert.equal(opened.mode, "edit", "the viewer is in the Edit view, where Monaco owns the text");
 assert.ok(opened.editorWidth > 300, `the editor took the panel's width (${opened.editorWidth}px)`);
-assert.ok(opened.pressed !== null, "the header carries the word-wrap button in the Edit tab, not only in Source");
+assert.ok(opened.pressed !== null, "the Edit header carries the word-wrap button");
 assert.equal(opened.pressed, "true", "prose opens wrapped, and the button says so");
 assert.ok(wrapped(opened), `opened wrapped: no painted row wider than the editor (${opened.widestRow} vs ${opened.editorWidth})`);
 assert.ok((opened.paragraphRows ?? 0) > 1, `the long paragraph painted as ${opened.paragraphRows} rows`);
@@ -181,8 +180,8 @@ assert.ok((on.paragraphRows ?? 0) > 1, `the long paragraph is ${on.paragraphRows
  * both directions. The `off` gesture used to write nothing and hand the record its value
  * back, so with the record asking for wrap the text stayed wrapped on every click: the
  * button's light moved and the prose did not, which is the reader's "the wrap button
- * didn't work" in the `Edit` tab. The `Source` tab wrapped the whole time, because its
- * wrap is CSS and never asked the record.
+ * didn't work" in the `Edit` tab. The removed read-only renderer used CSS wrapping; this test now focuses only on
+ * the editor, where the persisted setting and the tab-level choice must agree.
  */
 await page.goto(`${base}/?mode=edit&record=on`, { waitUntil: "domcontentloaded" });
 await page.waitForSelector(".monaco-editor", { timeout: 30_000 });
