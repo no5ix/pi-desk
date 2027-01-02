@@ -37,6 +37,19 @@ function fail(message) {
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const scriptArgs = process.argv.slice(3);
 const requestedPort = readPortArgument(scriptArgs, process.env);
+const configuredPort = (value, fallback) => {
+  const port = Number(value);
+  return Number.isInteger(port) && port > 0 && port <= 65_535 ? port : fallback;
+};
+// The gateway and its on-demand Next server own these two loopback ports. A direct LAN
+// server must never claim either: another checkout's gateway could otherwise attach to it.
+const gatewayPort = configuredPort(process.env.PI_WEB_GATEWAY_PORT, 30141);
+const gatewayNextPort = configuredPort(process.env.PI_WEB_GATEWAY_NEXT_PORT, 30142);
+const reservedGatewayPorts = new Set([gatewayPort, gatewayNextPort]);
+if (requestedPort !== undefined && reservedGatewayPorts.has(Number(requestedPort))) {
+  fail(`Port ${requestedPort} is reserved for the host gateway. Choose a different direct LAN port.`);
+}
+const lanStartPort = Math.max(30143, gatewayPort + 1, gatewayNextPort + 1);
 
 let nextBin;
 try {
@@ -60,11 +73,19 @@ try {
   // The same allocation as the loopback launchers, probed on the host this one binds, so a
   // second checkout on an exposed port walks up from 30141 too.
   const portEnv = { ...process.env };
-  if (requestedPort === undefined && !portEnv.PI_WEB_PORT && !portEnv.PORT && !portEnv.npm_config_port) {
-    // LAN mode serves Next directly; the gateway is deliberately not part of this launch path.
-    portEnv.PI_WEB_PORT = "30141";
+  if (requestedPort === undefined) {
+    // Let the allocator scan from the first non-gateway port instead of treating a synthetic
+    // PI_WEB_PORT as an explicit user request (which would fail rather than walk when occupied).
+    delete portEnv.PI_WEB_PORT;
+    delete portEnv.PORT;
+    delete portEnv.npm_config_port;
   }
-  port = await resolveServerPort({ env: portEnv, explicitPort: requestedPort, host: HOSTNAME });
+  port = await resolveServerPort({
+    env: portEnv,
+    explicitPort: requestedPort,
+    host: HOSTNAME,
+    startPort: lanStartPort,
+  });
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
 }
@@ -88,7 +109,7 @@ if (!scriptArgs.includes("--no-runtime")) {
 const serverLog = openNextServerLog(root, process.env);
 console.log(
   `[pi-web] LAN ${mode} server port: ${port} · `
-  + (requestedPort ? "as requested" : "first free port from 30141")
+  + (requestedPort ? "as requested" : `first free port from ${String(lanStartPort)}`)
   + ` · ${serverLogLaunchLine(serverLog)}`
   + " · -p / --port / PI_WEB_PORT override",
 );
