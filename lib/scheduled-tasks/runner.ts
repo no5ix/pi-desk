@@ -233,9 +233,6 @@ export async function executeRun(
   // over the prompt count too, so a start that never settles still frees its slot.
   let timedOut = false;
   let promptAdmitted = false;
-  let followUpQueued = false;
-  let queuedBehindRun = false;
-  let ourUserRowLanded = false;
   const durationMs = deps.durationMs ?? task.maxDurationMin * 60_000;
   const gaveUp = new Promise<void>((resolve) => {
     abortTimer = setTimeout(() => {
@@ -244,7 +241,7 @@ export async function executeRun(
       // A Send Later run shares the reader's own conversation. The scheduled limit is this
       // run's watch over the prompt, never a licence to end a run the reader started: a
       // targeted session is aborted only for the plain prompt this run itself admitted.
-      if (targetSessionId && (followUpQueued || !promptAdmitted)) return resolve();
+      if (targetSessionId && !promptAdmitted) return resolve();
       void session.send({ type: "abort" }).catch(() => undefined);
       graceTimer = setTimeout(resolve, deps.abortGraceMs ?? DEFAULT_ABORT_GRACE_MS);
     }, durationMs);
@@ -331,11 +328,6 @@ export async function executeRun(
           askedFor.add(request.id);
           onAttention?.();
         }
-      } else if (event.type === "message_start") {
-        const message = event.message as Record<string, unknown> | undefined;
-        if (message?.role === "user" && !ourUserRowLanded && userRowMatchesPrompt(message, task.prompt)) {
-          ourUserRowLanded = true;
-        }
       } else if (event.type === "message_end") {
         const message = event.message as Record<string, unknown> | undefined;
         if (message?.role === "assistant") lastAssistant = message;
@@ -369,14 +361,6 @@ export async function executeRun(
     ]);
     if (timedOut) {
       // The abort went out while the prompt was still being admitted, so it may have missed the run.
-      if (admitted && followUpQueued) {
-        return {
-          status: "aborted",
-          error: QUEUED_FOLLOWUP_LIMIT_ERROR,
-          ...(sessionId ? { sessionId } : {}),
-          countsAsFailure: false,
-        };
-      }
       if (admitted) void session.send({ type: "abort" }).catch(() => undefined);
       return timeLimit();
     }
@@ -392,16 +376,6 @@ export async function executeRun(
 
     await Promise.race([promptDone, gaveUp]);
     if (timedOut) {
-      if (followUpQueued) {
-        // The prompt is queued **in the reader's conversation**; the scheduled watch ends, the
-        // reader's run is not this run's to end, and the reader's words are not lost.
-        return {
-          status: "aborted",
-          error: QUEUED_FOLLOWUP_LIMIT_ERROR,
-          ...(sessionId ? { sessionId } : {}),
-          countsAsFailure: false,
-        };
-      }
       return timeLimit();
     }
 
