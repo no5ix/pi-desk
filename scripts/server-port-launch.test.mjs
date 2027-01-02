@@ -65,8 +65,21 @@ const LAUNCHER_FILES = [
 
 /** Next's CLI stand-in: it reports the argv it received and exits. */
 const FAKE_NEXT = `
-process.stdout.write("NEXT_ARGV=" + JSON.stringify(process.argv.slice(2)) + "\\n");
-process.stdout.write("✓ Ready in 0.1s\\n");
+const args = process.argv.slice(2);
+process.stdout.write("NEXT_ARGV=" + JSON.stringify(args) + "\\n");
+if (process.env.PI_TEST_NEXT_LISTEN === "1") {
+  const { createServer } = await import("node:http");
+  const port = Number(args[args.indexOf("-p") + 1]);
+  const host = args[args.indexOf("-H") + 1];
+  const server = createServer((request, response) => {
+    response.writeHead(200, { "content-type": "text/plain" });
+    response.end("PI_DESK_INTEGRATION_MARKER");
+  });
+  server.listen(port, host, () => process.stdout.write("PI_TEST_NEXT_READY=" + host + ":" + port + "\\n"));
+  process.on("SIGTERM", () => server.close(() => process.exit(0)));
+} else {
+  process.stdout.write("✓ Ready in 0.1s\\n");
+}
 `;
 
 async function makeCheckout({ withNext = true } = {}) {
