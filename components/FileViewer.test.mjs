@@ -36,6 +36,8 @@ test("the file mode model and menu expose only Preview, Diff, and Edit", () => {
 
 test("the demo keeps ordinary text files readable without a Source mode", () => {
   assert.match(demoSource, /<CodeBlock code=\{viewerContent\} lang=\{language\} deferHighlight=\{viewerContent\.length >= 32_000\} \/>/);
+  assert.match(demoSource, /aria-pressed=\{active\}/);
+  assert.match(styles, /\.file-viewer-toolbar \.file-viewer-mode-switch > \.file-viewer-mode-button\[aria-pressed="true"\]/);
   assert.doesNotMatch(demoSource, /SourceCodeRenderer|sourceHighlightWindow|file-source-view/);
 });
 
