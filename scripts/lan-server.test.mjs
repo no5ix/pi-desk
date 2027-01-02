@@ -15,6 +15,10 @@ test("the LAN scripts start Next through the launcher that marks the server as e
   assert.match(source, /ensureRuntime\(\{ cwd: root, ensureGateway: false \}\)/);
   assert.match(source, /portEnv\.PI_WEB_PORT = "30141"/);
   assert.match(source, /stopOwnedHostGateway\(\{ cwd: root \}\)/);
+  assert.ok(
+    source.indexOf("await stopOwnedHostGateway({ cwd: root })") < source.indexOf("resolveServerPort("),
+    "the owned gateway is stopped before the direct LAN port is allocated",
+  );
 });
 
 test("dev:lan resolves the Tailscale MagicDNS hostname into allowedDevOrigins", () => {
