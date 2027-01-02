@@ -1,13 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef, useCallback, useMemo, type CSSProperties, type MouseEvent, type ReactNode } from "react";
-import {
-  createElement as renderSyntaxNode,
-  type SyntaxHighlighterProps,
-} from "react-syntax-highlighter";
-import { SyntaxHighlighter, vs, vscDarkPlus } from "@/lib/syntax-highlighting";
 import ReactMarkdown from "react-markdown";
-import { useTheme } from "@/hooks/useTheme";
 import {
   DOCX_PREVIEW_MAX_BYTES,
   getFileExt,
@@ -40,7 +34,6 @@ interface Props {
   cwd?: string;
   sourceSessionId?: string | null;
   onOpenFile?: (filePath: string, page?: number) => void;
-  onMentionLines?: (relativePath: string, startLine: number, endLine: number) => void;
   /** Insert this file's relative path into the chat input (@ mention). */
   onAtMention?: (relativePath: string, isDir: boolean) => void;
   gitRefreshKey?: number;
@@ -60,45 +53,10 @@ interface FileData {
   truncated: boolean;
 }
 
-const SOURCE_HIGHLIGHT_MAX_LINES = 1_000;
 const DISPLAY_MODE_LABELS: Record<DisplayMode, string> = {
-  source: "Source",
   preview: "Preview",
   diff: "Diff",
 };
-
-const FILE_CODE_STYLE: CSSProperties = {
-  fontFamily: "var(--font-mono)",
-  fontSize: 13,
-  lineHeight: 1.6,
-};
-
-const FILE_LINE_NUMBER_STYLE: CSSProperties = {
-  width: 48,
-  minWidth: 48,
-  padding: "0 10px",
-  textAlign: "right",
-  color: "var(--text-dim)",
-  background: "var(--bg-panel)",
-  borderRight: "var(--hairline) solid var(--border)",
-  fontFamily: "var(--font-mono)",
-  fontSize: 11,
-  fontStyle: "normal",
-  fontVariantNumeric: "tabular-nums",
-  lineHeight: "20.8px",
-  userSelect: "none",
-  flexShrink: 0,
-  verticalAlign: "top",
-};
-
-type SourceCodeRendererProps = Parameters<NonNullable<SyntaxHighlighterProps["renderer"]>>[0] & {
-  wrapLines: boolean;
-};
-
-interface SelectedLineRange {
-  startLine: number;
-  endLine: number;
-}
 
 function MentionIcon() {
   return (
@@ -107,107 +65,6 @@ function MentionIcon() {
       <path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" />
     </svg>
   );
-}
-
-function closestSourceLine(node: Node): HTMLElement | null {
-  const element = node.nodeType === Node.ELEMENT_NODE
-    ? node as Element
-    : node.parentElement;
-  return element?.closest<HTMLElement>(".file-source-line[data-line-number]") ?? null;
-}
-
-function getSelectedSourceLineRange(root: HTMLElement, selection: Selection | null): SelectedLineRange | null {
-  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
-
-  const range = selection.getRangeAt(0);
-  if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
-
-  let startElement = closestSourceLine(range.startContainer);
-  let endElement = closestSourceLine(range.endContainer);
-  if (!startElement || !endElement || !root.contains(startElement) || !root.contains(endElement)) return null;
-
-  let startLine = Number(startElement.dataset.lineNumber);
-  let endLine = Number(endElement.dataset.lineNumber);
-  if (!Number.isInteger(startLine) || !Number.isInteger(endLine)) return null;
-
-  if (startLine < endLine) {
-    // Browser ranges can start at the end of the preceding line or end at the
-    // start of the following line. Exclude either boundary line when none of
-    // its source text is actually selected.
-    const startContent = startElement.querySelector<HTMLElement>(".file-source-line-content");
-    if (startContent?.contains(range.startContainer)) {
-      const selectedSuffix = document.createRange();
-      selectedSuffix.selectNodeContents(startContent);
-      selectedSuffix.setStart(range.startContainer, range.startOffset);
-      if (selectedSuffix.toString().length === 0) {
-        const nextLine = startElement.nextElementSibling;
-        if (nextLine instanceof HTMLElement && nextLine.matches(".file-source-line[data-line-number]")) {
-          startElement = nextLine;
-          startLine = Number(startElement.dataset.lineNumber);
-        }
-      }
-    }
-
-    const endContent = endElement.querySelector<HTMLElement>(".file-source-line-content");
-    if (endContent?.contains(range.endContainer)) {
-      const selectedPrefix = document.createRange();
-      selectedPrefix.selectNodeContents(endContent);
-      selectedPrefix.setEnd(range.endContainer, range.endOffset);
-      if (selectedPrefix.toString().length === 0) {
-        const previousLine = endElement.previousElementSibling;
-        if (previousLine instanceof HTMLElement && previousLine.matches(".file-source-line[data-line-number]")) {
-          endElement = previousLine;
-          endLine = Number(endElement.dataset.lineNumber);
-        }
-      }
-    }
-  }
-
-  if (startLine > endLine) return null;
-  return { startLine, endLine };
-}
-
-function SourceCodeRenderer({ rows, stylesheet, useInlineStyles, wrapLines }: SourceCodeRendererProps) {
-  return rows.map((row, lineIndex) => {
-    const children = row.children ?? [];
-    const firstChildClasses = children[0]?.properties?.className;
-    const hasLineNumber = Array.isArray(firstChildClasses)
-      && firstChildClasses.includes("react-syntax-highlighter-line-number");
-    const lineNumberNode = hasLineNumber ? children[0] : null;
-    const contentNodes = hasLineNumber ? children.slice(1) : children;
-
-    return (
-      <span
-        className="file-source-line"
-        data-line-number={lineIndex + 1}
-        key={`source-line-${lineIndex}`}
-        style={{ display: "flex", minWidth: "100%" }}
-      >
-        {lineNumberNode && renderSyntaxNode({
-          node: lineNumberNode,
-          stylesheet,
-          useInlineStyles,
-          key: `source-line-number-${lineIndex}`,
-        })}
-        <span
-          className="file-source-line-content"
-          style={{
-            flex: "1 1 auto",
-            minWidth: 0,
-            overflowWrap: wrapLines ? "anywhere" : "normal",
-            whiteSpace: wrapLines ? "pre-wrap" : "pre",
-          }}
-        >
-          {contentNodes.map((node, tokenIndex) => renderSyntaxNode({
-            node,
-            stylesheet,
-            useInlineStyles,
-            key: `source-token-${lineIndex}-${tokenIndex}`,
-          }))}
-        </span>
-      </span>
-    );
-  });
 }
 
 function getFileApiUrl(
@@ -1033,7 +890,6 @@ export function FileViewer({
   cwd,
   sourceSessionId,
   onOpenFile,
-  onMentionLines,
   onAtMention,
   gitRefreshKey,
   initialDisplayMode,
@@ -1054,7 +910,7 @@ export function FileViewer({
   if (isDocumentPreviewPath(filePath)) {
     return <DocumentViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} initialPage={initialPage} watchEnabled={watchEnabled} />;
   }
-  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} onOpenFile={onOpenFile} onMentionLines={onMentionLines} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} onStateChange={onStateChange} watchEnabled={watchEnabled} />;
+  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} onOpenFile={onOpenFile} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} onStateChange={onStateChange} watchEnabled={watchEnabled} />;
 }
 
 function TextFileViewer({
@@ -1062,7 +918,6 @@ function TextFileViewer({
   cwd,
   sourceSessionId,
   onOpenFile,
-  onMentionLines,
   onAtMention,
   gitRefreshKey,
   initialDisplayMode,
@@ -1070,7 +925,6 @@ function TextFileViewer({
   onStateChange,
   watchEnabled = true,
 }: Props) {
-  const { isDark } = useTheme();
   const { t } = useI18n();
   const [data, setData] = useState<FileData | null>(null);
   const [gitDiff, setGitDiff] = useState<GitFileDiffResponse | null>(null);
@@ -1080,14 +934,11 @@ function TextFileViewer({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The path default is resolved here, before the first fetch, so a markdown or
-  // HTML file renders its preview as the first thing painted. Deciding it after
-  // the contents load painted the source view for a frame first.
+  // HTML file renders its preview as the first thing painted.
   const requestedInitialDisplayMode = resolveInitialFileDisplayMode(initialState, initialDisplayMode, filePath);
-  const initialWrapLines = initialState?.wrapLines ?? false;
   const initialScrollTop = initialState?.scrollTop ?? 0;
   const initialScrollLeft = initialState?.scrollLeft ?? 0;
   const [displayMode, setDisplayMode] = useState<DisplayMode>(requestedInitialDisplayMode);
-  const [wrapLines, setWrapLines] = useState(initialWrapLines);
   const [watching, setWatching] = useState(false);
   // HTML preview: the file is served from the app origin so its relative CSS,
   // images and fonts load, which is only safe with scripts off (sandbox without
@@ -1103,12 +954,10 @@ function TextFileViewer({
   const scrollRestorePendingRef = useRef(true);
   const viewerStateRef = useRef<FileViewerState>({
     displayMode: requestedInitialDisplayMode,
-    wrapLines: initialWrapLines,
     scrollTop: initialScrollTop,
     scrollLeft: initialScrollLeft,
   });
   const onStateChangeRef = useRef(onStateChange);
-  const [selectedLineRange, setSelectedLineRange] = useState<SelectedLineRange | null>(null);
 
   onStateChangeRef.current = onStateChange;
 
@@ -1117,18 +966,9 @@ function TextFileViewer({
     setDisplayMode(nextDisplayMode);
   }, []);
 
-  const toggleWrapLines = useCallback(() => {
-    setWrapLines((current) => {
-      const next = !current;
-      viewerStateRef.current.wrapLines = next;
-      return next;
-    });
-  }, []);
-
   useEffect(() => {
     const nextState: FileViewerState = {
       displayMode: requestedInitialDisplayMode,
-      wrapLines: initialWrapLines,
       scrollTop: initialScrollTop,
       scrollLeft: initialScrollLeft,
     };
@@ -1137,7 +977,6 @@ function TextFileViewer({
     scrollRestorePendingRef.current = true;
     autoDiffAppliedRef.current = false;
     setDisplayMode(requestedInitialDisplayMode);
-    setWrapLines(initialWrapLines);
 
     return () => {
       onStateChangeRef.current?.({ ...viewerStateRef.current });
@@ -1146,7 +985,6 @@ function TextFileViewer({
     filePath,
     sourceSessionId,
     requestedInitialDisplayMode,
-    initialWrapLines,
     initialScrollTop,
     initialScrollLeft,
   ]);
@@ -1272,7 +1110,7 @@ function TextFileViewer({
   const isDeletedDiff = hasGitDiff && gitDiff.status === "deleted";
 
   useEffect(() => {
-    if (gitDiffResolved && !hasGitDiff && displayMode === "diff") updateDisplayMode("source");
+    if (gitDiffResolved && !hasGitDiff && displayMode === "diff") updateDisplayMode("preview");
   }, [displayMode, gitDiffResolved, hasGitDiff, updateDisplayMode]);
 
   // Wait for the git request before restoring diff mode so the unresolved
@@ -1295,7 +1133,6 @@ function TextFileViewer({
   );
 
   const viewerContent = data?.content ?? "";
-  const sourceLines = useMemo(() => viewerContent.split("\n"), [viewerContent]);
   const language = data?.language ?? "text";
   const isHtml = language === "html";
   const isMarkdown = language === "markdown";
@@ -1309,130 +1146,8 @@ function TextFileViewer({
   const effectiveDisplayMode = isDeletedDiff
     ? "diff"
     : displayMode === "preview" && !hasPreview
-      ? "source"
+      ? "preview"
       : displayMode;
-  const useLightweightSource = sourceLines.length > SOURCE_HIGHLIGHT_MAX_LINES
-    && !(effectiveDisplayMode === "diff" && hasGitDiff)
-    && !(effectiveDisplayMode === "preview" && hasPreview);
-  // react-syntax-highlighter rebuilds every token element on each render, which
-  // costs hundreds of milliseconds on large files. Cache the rendered trees so
-  // unrelated re-renders (panel open/close, selection changes) reuse them as-is.
-  const highlightedSource = useMemo(
-    () => (
-      <SyntaxHighlighter
-        className={wrapLines ? "file-source-view is-wrapped" : "file-source-view"}
-        language={language === "text" ? "plaintext" : language}
-        style={isDark ? vscDarkPlus : vs}
-        showLineNumbers
-        lineNumberStyle={{
-          ...FILE_LINE_NUMBER_STYLE,
-        }}
-        customStyle={{
-          margin: 0,
-          padding: 0,
-          border: 0,
-          background: "var(--bg)",
-          ...FILE_CODE_STYLE,
-          width: wrapLines ? "100%" : "max-content",
-          minWidth: "100%",
-          minHeight: "100%",
-          overflow: "visible",
-        }}
-        codeTagProps={{
-          style: {
-            fontFamily: "var(--font-mono)",
-            overflowWrap: wrapLines ? "anywhere" : "normal",
-          },
-        }}
-        renderer={(rendererProps) => (
-          <SourceCodeRenderer {...rendererProps} wrapLines={wrapLines} />
-        )}
-        wrapLongLines={wrapLines}
-      >
-        {viewerContent}
-      </SyntaxHighlighter>
-    ),
-    [isDark, language, viewerContent, wrapLines],
-  );
-  const lightweightSourceLines = useMemo(
-    () => useLightweightSource ? sourceLines.map((line, lineIndex) => (
-      <span
-        className="file-source-line"
-        data-line-number={lineIndex + 1}
-        key={`source-line-${lineIndex}`}
-        style={{ display: "flex", minWidth: "100%" }}
-      >
-        <span aria-hidden="true" style={FILE_LINE_NUMBER_STYLE}>
-          {lineIndex + 1}
-        </span>
-        <span
-          className="file-source-line-content"
-          style={{
-            flex: "1 1 auto",
-            minWidth: 0,
-            overflowWrap: wrapLines ? "anywhere" : "normal",
-            whiteSpace: wrapLines ? "pre-wrap" : "pre",
-          }}
-        >
-          {line}
-        </span>
-      </span>
-    )) : null,
-    [sourceLines, useLightweightSource, wrapLines],
-  );
-
-  useEffect(() => {
-    const updateSelectedLineRange = () => {
-      const root = contentRef.current;
-      setSelectedLineRange((current) => {
-        const next = onMentionLines && displayMode === "source" && root
-          ? getSelectedSourceLineRange(root, window.getSelection())
-          : null;
-        // Skip no-op updates: selectionchange fires continuously while dragging,
-        // and a fresh-but-equal range object would re-render the whole viewer.
-        if (current === null && next === null) return current;
-        if (current && next && current.startLine === next.startLine && current.endLine === next.endLine) return current;
-        return next;
-      });
-    };
-
-    updateSelectedLineRange();
-    if (!onMentionLines || displayMode !== "source") return;
-
-    document.addEventListener("selectionchange", updateSelectedLineRange);
-    return () => document.removeEventListener("selectionchange", updateSelectedLineRange);
-  }, [data?.content, displayMode, onMentionLines]);
-
-  const mentionLineRange = useCallback((lineRange: SelectedLineRange | null) => {
-    if (!onMentionLines || !lineRange) return;
-    onMentionLines(
-      getRelativeFilePath(filePath, cwd),
-      lineRange.startLine,
-      lineRange.endLine,
-    );
-  }, [cwd, filePath, onMentionLines]);
-
-  useEffect(() => {
-    if (!onMentionLines || displayMode !== "source") return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat || event.key.toLowerCase() !== "i" || (!event.metaKey && !event.ctrlKey) || event.altKey || event.shiftKey) return;
-
-      const target = event.target;
-      if (target instanceof Element && target.closest("input, textarea, [contenteditable='true']")) return;
-
-      const root = contentRef.current;
-      const lineRange = root ? getSelectedSourceLineRange(root, window.getSelection()) : null;
-      if (!lineRange) return;
-
-      event.preventDefault();
-      mentionLineRange(lineRange);
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [displayMode, mentionLineRange, onMentionLines]);
-
   useEffect(() => {
     if (!scrollRestorePendingRef.current || loading) return;
     if (error && !isDeletedDiff) return;
@@ -1476,17 +1191,16 @@ function TextFileViewer({
 
   const content = viewerContent;
   const markdownDirectory = getFileDirectory(filePath);
-  const lines = sourceLines;
+  const lineCount = viewerContent.split("\n").length;
   const displayModes: DisplayMode[] = isDeletedDiff
     ? ["diff"]
     : [
-        "source",
         ...(hasPreview ? ["preview" as const] : []),
         ...(hasGitDiff ? ["diff" as const] : []),
       ];
   const metadata = isDeletedDiff
     ? t("files.deleted")
-    : `${language} · ${lines.length} lines · ${formatSize(data!.size)}`;
+    : `${language} · ${lineCount} lines · ${formatSize(data!.size)}`;
 
   return (
     <div className="file-viewer-shell" style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden", position: "relative" }}>
@@ -1562,55 +1276,19 @@ function TextFileViewer({
                 {t("files.htmlRunScripts")}
               </button>
             )}
-            {(onAtMention || onMentionLines) && (
+            {onAtMention && (
               <button
                 type="button"
                 onPointerDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  // Mention selected lines when a range is active (and line
-                  // mention is wired up); otherwise fall back to a whole-file
-                  // @mention. Same button, behavior follows the selection.
-                  if (selectedLineRange && onMentionLines) {
-                    mentionLineRange(selectedLineRange);
-                  } else {
-                    onAtMention?.(getRelativeFilePath(filePath, cwd), false);
-                  }
-                }}
-                title={
-                  selectedLineRange && onMentionLines
-                    ? `${t("i18n.mentionSelectedLines")} (L${selectedLineRange.startLine}${selectedLineRange.startLine !== selectedLineRange.endLine ? `-L${selectedLineRange.endLine}` : ""})`
-                    : t("files.insertPath")
-                }
+                onClick={() => onAtMention(getRelativeFilePath(filePath, cwd), false)}
+                title={t("files.insertPath")}
                 aria-label={t("files.mention")}
-                disabled={!onAtMention && !onMentionLines}
                 className="file-viewer-icon-button"
               >
                 <MentionIcon />
               </button>
-            )}
-            {effectiveDisplayMode === "source" && (
-              <>
-                <button
-                  type="button"
-                  onClick={toggleWrapLines}
-                  title={wrapLines ? t("i18n.disableWrap") : t("i18n.enableWrap")}
-                  aria-label={wrapLines ? t("i18n.disableWrap") : t("i18n.enableWrap")}
-                  aria-pressed={wrapLines}
-                  className="file-viewer-icon-button"
-                  style={{
-                    background: wrapLines ? "var(--bg-selected)" : "transparent",
-                    color: wrapLines ? "var(--text)" : "var(--text-muted)",
-                  }}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M3 6h18" />
-                    <path d="M3 12h15a3 3 0 1 1 0 6h-4" />
-                    <path d="m16 16-2 2 2 2" />
-                    <path d="M3 18h7" />
-                  </svg>
-                </button>
-              </>
-            )}
+            )}}
+}
           </div>
 
           {!isDeletedDiff && <DownloadLink filePath={filePath} sourceSessionId={sourceSessionId} />}
@@ -1743,22 +1421,11 @@ function TextFileViewer({
               {markdownPreview}
             </ReactMarkdown>
           </div>
-        ) : useLightweightSource ? (
-          <div
-            className="file-source-view is-lightweight"
-            style={{
-              width: wrapLines ? "100%" : "max-content",
-              minWidth: "100%",
-              minHeight: "100%",
-              background: "var(--bg)",
-              ...FILE_CODE_STYLE,
-            }}
-          >
-            {lightweightSourceLines}
-          </div>
         ) : (
-          highlightedSource
-        )}
+          <div className="file-viewer-binary">
+            <span>{t("files.binaryNoPreview")}</span>
+          </div>
+        )}}
       </div>
     </div>
   );
