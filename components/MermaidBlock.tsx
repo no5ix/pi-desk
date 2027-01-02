@@ -221,7 +221,6 @@ export function MermaidBlock({ code, isStreaming, defaultPreview = false, fit = 
               SVG
             </button>
           )}
-          {previewButton}
         </div>
       </div>
       {body}
