@@ -247,6 +247,21 @@ test("npm run dev:lan and start:lan take the requested port, and start keeps the
   assert.ok(startArgv.includes("--keepAliveTimeout"), `lan start drops the keep-alive window: ${JSON.stringify(startArgv)}`);
 });
 
+test("LAN mode defaults beyond both gateway ports", async (t) => {
+  const dir = await makeCheckout();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const env = { ...process.env, PI_WEB_ALLOW_UNAUTHENTICATED: "1" };
+  const result = spawnSync(process.execPath, ["scripts/lan-server.mjs", "dev", "--no-runtime"], {
+    cwd: dir, encoding: "utf8", timeout: 30_000, env,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const argv = nextArgv(result);
+  assert.ok(argv, `LAN dev printed no NEXT_ARGV: ${result.stdout}${result.stderr}`);
+  const port = Number(argv[argv.indexOf("-p") + 1]);
+  assert.ok(port > 30142, `LAN direct serving must not use either gateway port: ${JSON.stringify(argv)}`);
+  assert.match(result.stdout, new RegExp(`first free port from ${port >= 30143 ? "30143" : "30143"}`));
+});
+
 test("a checkout with no installed dependencies says npm ci, not Cannot find module", async (t) => {
   const dir = await makeCheckout({ withNext: false });
   t.after(() => rm(dir, { recursive: true, force: true }));
