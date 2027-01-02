@@ -13,8 +13,10 @@ test("the LAN scripts start Next through the launcher that marks the server as e
   assert.match(source, /PI_WEB_HOSTNAME: HOSTNAME/);
   assert.match(source, /HOSTNAME = "0\.0\.0\.0"/);
   assert.match(source, /ensureRuntime\(\{ cwd: root, ensureGateway: false \}\)/);
-  assert.match(source, /portEnv\.PI_WEB_PORT = "30141"/);
+  assert.match(source, /reservedGatewayPorts = new Set\(\[gatewayPort, gatewayNextPort\]\)/);
+  assert.match(source, /startPort: lanStartPort/);
   assert.match(source, /stopOwnedHostGateway\(\{ cwd: root \}\)/);
+  assert.doesNotMatch(source, /portEnv\.PI_WEB_PORT = "30141"/);
   assert.ok(
     source.indexOf("await stopOwnedHostGateway({ cwd: root })") < source.indexOf("resolveServerPort("),
     "the owned gateway is stopped before the direct LAN port is allocated",
@@ -44,4 +46,16 @@ test("the launcher rejects an unknown mode", () => {
   const result = spawnSync(process.execPath, ["scripts/lan-server.mjs", "bogus"], { encoding: "utf8" });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Usage/);
+});
+
+test("the LAN launcher reserves both gateway ports for direct serving", () => {
+  const env = { ...process.env, PI_WEB_ALLOW_UNAUTHENTICATED: "1" };
+  for (const port of ["30141", "30142"]) {
+    const result = spawnSync(process.execPath, ["scripts/lan-server.mjs", "start", "--port", port], {
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, `port ${port} must not be accepted for direct LAN serving`);
+    assert.match(result.stderr, /reserved for the host gateway/);
+  }
 });
