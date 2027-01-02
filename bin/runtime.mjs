@@ -692,8 +692,8 @@ export async function stopOwnedHostGateway({ cwd, env = process.env }) {
 
   let status = null;
   let legacyPid = null;
+  const token = gatewayShutdownToken(cwd, env);
   try {
-    const token = gatewayShutdownToken(cwd, env);
     status = await requestGateway(port, "GET", "/__gateway/status", 1500, { "x-pi-gateway-shutdown-token": token });
   } catch {
     // A gateway predating the status route can still be identified by its exact script path and
