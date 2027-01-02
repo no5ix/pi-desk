@@ -25,6 +25,9 @@ test("the file mode model and menu expose only Preview, Diff, and Edit", () => {
   assert.doesNotMatch(state, /SOURCE_VIEW_ENABLED|enabledFileDisplayMode|isFileDisplayModeEnabled|offeredFileDisplayModes/);
   assert.doesNotMatch(menu, /Source/);
   assert.match(icons, /FileViewModeGlyph = "preview" \| "diff" \| "edit"/);
+  assert.match(icons, /mode: FileViewModeGlyph/);
+  assert.match(icons, /ArtifactSourceIcon/);
+  assert.doesNotMatch(icons, /mode === ["\x27]source["\x27]/);
   assert.doesNotMatch(menu, /mode: ["\x27]source["\x27]/);
 });
 
