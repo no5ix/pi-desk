@@ -66,7 +66,7 @@ try {
   // Source mode is gone: the streamed frame stays visible and there is no
   // Source/Preview toggle that can replace it with a code-only view.
   assert.equal(await page.locator("iframe").count(), 1, "the streamed frame remains mounted");
-  assert.equal(await page.locator(".markdown-code-action").count(), 0, "streamable content has no view toggle");
+  assert.equal(await page.locator(".markdown-code-action").filter({ hasText: /^(Source|Preview)$/ }).count(), 0, "streamable content has no view toggle");
   results.push("streamed preview has no view toggle");
 
   // 2. Finished: the normal preview replaces it and runs the page as written.
