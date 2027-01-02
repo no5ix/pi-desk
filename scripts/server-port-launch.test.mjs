@@ -62,6 +62,9 @@ const LAUNCHER_FILES = [
   "scripts/dev-server.mjs",
   "scripts/start-server.mjs",
   "scripts/lan-server.mjs",
+  "runtime/gateway.ts",
+  "runtime/socket-guard.ts",
+  "runtime/server-idle-policy.mjs",
 ];
 
 /** Next's CLI stand-in: it reports the argv it received and exits. */
@@ -146,15 +149,36 @@ async function occupy(port) {
 
 
 function waitForOutput(child, pattern, timeoutMs = 20_000) {
+  if (!child.__piOutputBuffer) {
+    child.__piOutputBuffer = "";
+    child.stdout.on("data", (chunk) => {
+      child.__piOutputBuffer += String(chunk);
+      child.emit("pi-output");
+    });
+  }
+  const output = () => child.__piOutputBuffer;
   return new Promise((resolve, reject) => {
-    let output = "";
-    const timer = setTimeout(() => reject(new Error("timed out waiting for " + pattern + ":\n" + output)), timeoutMs);
-    const onData = (chunk) => {
-      output += String(chunk);
-      if (pattern.test(output)) { clearTimeout(timer); child.stdout.off("data", onData); resolve(output); }
+    const check = () => {
+      if (pattern.test(output())) {
+        clearTimeout(timer);
+        child.off("pi-output", check);
+        child.off("exit", onExit);
+        resolve(output());
+      }
     };
-    child.stdout.on("data", onData);
-    child.once("exit", (code, signal) => { clearTimeout(timer); reject(new Error("launcher exited before readiness: " + code + "/" + signal + "\n" + output)); });
+    const onExit = (code, signal) => {
+      clearTimeout(timer);
+      child.off("pi-output", check);
+      reject(new Error("launcher exited before readiness: " + code + "/" + signal + "\\n" + output()));
+    };
+    const timer = setTimeout(() => {
+      child.off("pi-output", check);
+      child.off("exit", onExit);
+      reject(new Error("timed out waiting for " + pattern + ":\\n" + output()));
+    }, timeoutMs);
+    child.on("pi-output", check);
+    child.once("exit", onExit);
+    check();
   });
 }
 
@@ -184,7 +208,7 @@ async function stopChild(child) {
   if (child.exitCode === null && child.signalCode === null) await new Promise((resolve) => child.once("exit", resolve));
 }
 
-test("dev:lan serves the requested port on 0.0.0.0 and leaves 30141/30142 listeners untouched", async (t) => {
+test("dev:lan keeps its public port alive and proxies to an on-demand loopback Next.js", async (t) => {
   const dir = await makeCheckout();
   t.after(() => rm(dir, { recursive: true, force: true }));
   let first, second;
@@ -195,19 +219,21 @@ test("dev:lan serves the requested port on 0.0.0.0 and leaves 30141/30142 listen
     t.skip("ports 30141 or 30142 are already occupied"); return;
   }
   t.after(async () => { await new Promise((resolve) => first.close(resolve)); await new Promise((resolve) => second.close(resolve)); });
-  const env = { ...process.env, PI_WEB_ALLOW_UNAUTHENTICATED: "1", PI_WEB_GATEWAY_PORT: "30143", PI_WEB_GATEWAY_NEXT_PORT: "30144", PI_TEST_NEXT_LISTEN: "1", PI_WEB_NEXT_LOG: path.join(dir, "next-server.log") };
+  const env = { ...process.env, PI_WEB_ALLOW_UNAUTHENTICATED: "1", PI_WEB_GATEWAY_PORT: "30143", PI_TEST_NEXT_LISTEN: "1", PI_WEB_NEXT_LOG: path.join(dir, "next-server.log") };
   const child = spawn(process.execPath, ["scripts/lan-server.mjs", "dev", "--port", "30168", "--no-runtime"], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
   t.after(() => stopChild(child));
-  const output = await waitForOutput(child, /PI_TEST_NEXT_READY=0\.0\.0\.0:30168/);
-  assert.match(output, /LAN dev server port: 30168 · as requested/);
+  const started = await waitForOutput(child, /LAN dev supervisor listening on 0\.0\.0\.0:30168/);
+  assert.match(started, /private Next\.js port 30143/);
   const app = await getHttp(30168);
+  const output = await waitForOutput(child, /PI_TEST_NEXT_READY=127\.0\.0\.1:30143/);
+  assert.match(output, /NEXT_ARGV=/);
   assert.equal(app.status, 200);
   assert.equal(app.body, "PI_DESK_INTEGRATION_MARKER");
   assert.equal((await getHttp(30141)).body, "foreign-gateway");
   assert.equal((await getHttp(30142)).body, "foreign-next");
 });
 
-test("dev:lan shuts down a previously running gateway owned by the same checkout", async (t) => {
+test("dev:lan retires this checkout's previous gateway before starting the LAN supervisor", async (t) => {
   const dir = await makeCheckout();
   t.after(() => rm(dir, { recursive: true, force: true }));
   const gateway = createHttpServer((request, response) => {
@@ -215,24 +241,23 @@ test("dev:lan shuts down a previously running gateway owned by the same checkout
     const isShutdown = request.method === "POST" && request.url === "/__gateway/shutdown";
     const token = request.headers["x-pi-gateway-shutdown-token"];
     const allowed = isStatus || (isShutdown && token === "lan-integration-token");
-    const body = isStatus
-      ? JSON.stringify({ gateway: "running", cwd: dir })
-      : JSON.stringify({ stopping: allowed && isShutdown });
+    const body = isStatus ? JSON.stringify({ gateway: "running", cwd: dir }) : JSON.stringify({ stopping: allowed && isShutdown });
     response.writeHead(allowed ? 200 : 403, { "content-type": "application/json", "content-length": Buffer.byteLength(body), connection: "close" });
     response.end(body);
-    if (isShutdown && token === "lan-integration-token") {
-      response.once("finish", () => gateway.close());
-    }
+    if (isShutdown && token === "lan-integration-token") response.once("finish", () => gateway.close());
   });
   await new Promise((resolve, reject) => { gateway.once("error", reject); gateway.listen(30143, "127.0.0.1", resolve); });
   t.after(async () => { if (gateway.listening) await new Promise((resolve) => gateway.close(resolve)); });
-  const env = { ...process.env, PI_WEB_ALLOW_UNAUTHENTICATED: "1", PI_WEB_GATEWAY_PORT: "30143", PI_WEB_GATEWAY_NEXT_PORT: "30144", PI_WEB_GATEWAY_SHUTDOWN_TOKEN: "lan-integration-token", PI_TEST_NEXT_LISTEN: "1", PI_WEB_NEXT_LOG: path.join(dir, "next-server.log") };
+  const env = { ...process.env, PI_WEB_ALLOW_UNAUTHENTICATED: "1", PI_WEB_GATEWAY_PORT: "30143", PI_WEB_GATEWAY_SHUTDOWN_TOKEN: "lan-integration-token", PI_TEST_NEXT_LISTEN: "1", PI_WEB_NEXT_LOG: path.join(dir, "next-server.log") };
   const child = spawn(process.execPath, ["scripts/lan-server.mjs", "dev", "--port", "30168", "--no-runtime"], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
   t.after(() => stopChild(child));
-  const output = await waitForOutput(child, /PI_TEST_NEXT_READY=0\.0\.0\.0:30168/);
-  assert.match(output, /stopped this checkout's host gateway on port 30143/);
-  assert.equal((await getHttp(30168)).body, "PI_DESK_INTEGRATION_MARKER");
-  assert.equal(gateway.listening, false, "the previously running owned gateway was stopped");
+  const started = await waitForOutput(child, /LAN dev supervisor listening on 0\.0\.0\.0:30168/);
+  assert.match(started, /stopped this checkout's previous gateway on port 30143/);
+  const app = await getHttp(30168);
+  const output = await waitForOutput(child, /PI_TEST_NEXT_READY=127\.0\.0\.1:30142/);
+  assert.match(output, /NEXT_ARGV=/);
+  assert.equal(app.body, "PI_DESK_INTEGRATION_MARKER");
+  assert.equal(gateway.listening, false, "the previous owned gateway was stopped");
 });
 test("npm run dev -p / -port / --port reaches next as one -p", async (t) => {
   const dir = await makeCheckout();
@@ -326,61 +351,62 @@ test("an occupied requested port fails with the fix, not a stack", async (t) => 
   assert.equal(result.stderr.includes("Cannot find module"), false);
 });
 
-test("npm run dev:lan and start:lan take the requested port, and start keeps the keep-alive window", async (t) => {
+test("LAN dev and start preserve the public port while Next runs privately on loopback", async (t) => {
   const dir = await makeCheckout();
   t.after(() => rm(dir, { recursive: true, force: true }));
   const env = {
     ...process.env,
     PI_WEB_ALLOW_UNAUTHENTICATED: "1",
-    PI_WEB_GATEWAY_PORT: "30141",
-    PI_WEB_GATEWAY_NEXT_PORT: "30142",
+    PI_TEST_NEXT_LISTEN: "1",
+    PI_WEB_NEXT_LOG: path.join(dir, "next-server.log"),
   };
 
-  const dev = spawnSync(process.execPath, ["scripts/lan-server.mjs", "dev", "-p", "30169", "--no-runtime"], {
-    cwd: dir, encoding: "utf8", timeout: 30_000, env,
-  });
-  assert.equal(dev.status, 0, dev.stderr);
-  const devArgv = nextArgv(dev);
-  assert.ok(devArgv, `lan dev printed no NEXT_ARGV: ${dev.stdout}${dev.stderr}`);
-  assert.equal(devArgv[0], "dev");
-  assert.equal(portFlags(devArgv), 1, JSON.stringify(devArgv));
-  assert.equal(devArgv[devArgv.indexOf("-p") + 1], "30169", JSON.stringify(devArgv));
-  assert.equal(devArgv.includes("--no-runtime"), false, "LAN-only flags are not forwarded to Next");
-
-  const start = spawnSync(process.execPath, ["scripts/lan-server.mjs", "start", "-p", "30170", "--no-runtime"], {
-    cwd: dir, encoding: "utf8", timeout: 30_000, env,
-  });
-  assert.equal(start.status, 0, start.stderr);
-  const startArgv = nextArgv(start);
-  assert.ok(startArgv, `lan start printed no NEXT_ARGV: ${start.stdout}${start.stderr}`);
-  assert.equal(startArgv[startArgv.indexOf("-p") + 1], "30170", JSON.stringify(startArgv));
-  assert.equal(startArgv.includes("--no-runtime"), false, "LAN-only flags are not forwarded to Next");
-  assert.ok(startArgv.includes("--keepAliveTimeout"), `lan start drops the keep-alive window: ${JSON.stringify(startArgv)}`);
+  for (const [mode, publicPort] of [["dev", "30169"], ["start", "30170"]]) {
+    const child = spawn(process.execPath, ["scripts/lan-server.mjs", mode, "-p", publicPort, "--no-runtime"], {
+      cwd: dir, env, stdio: ["ignore", "pipe", "pipe"],
+    });
+    t.after(() => stopChild(child));
+    await waitForOutput(child, new RegExp(`LAN ${mode} supervisor listening on 0\\.0\\.0\\.0:${publicPort}`));
+    const app = await getHttp(Number(publicPort));
+    const output = await waitForOutput(child, /NEXT_ARGV=/);
+    const argv = nextArgv({ stdout: output });
+    assert.ok(argv, `LAN ${mode} printed no NEXT_ARGV: ${output}`);
+    assert.equal(argv[0], mode);
+    assert.equal(portFlags(argv), 1, JSON.stringify(argv));
+    assert.notEqual(argv[argv.indexOf("-p") + 1], publicPort, "Next must use its private port, not the public listener port");
+    assert.equal(argv.includes("--no-runtime"), false, "LAN-only flags are not forwarded to Next");
+    assert.equal(app.body, "PI_DESK_INTEGRATION_MARKER");
+    if (mode === "start") assert.ok(argv.includes("--keepAliveTimeout"), `lan start drops the keep-alive window: ${JSON.stringify(argv)}`);
+    await stopChild(child);
+  }
 });
 
-test("LAN mode defaults to the gateway port so the existing Tailscale Serve mapping keeps working", async (t) => {
+test("LAN mode keeps the default Tailscale-facing port while Next runs on a private port", async (t) => {
   const dir = await makeCheckout();
   t.after(() => rm(dir, { recursive: true, force: true }));
   const env = {
     ...process.env,
     PI_WEB_ALLOW_UNAUTHENTICATED: "1",
     PI_WEB_GATEWAY_PORT: "30141",
-    PI_WEB_GATEWAY_NEXT_PORT: "30142",
+    PI_TEST_NEXT_LISTEN: "1",
   };
   for (const key of Object.keys(env)) {
     if (key.toLowerCase().startsWith("npm_config_")) delete env[key];
   }
   delete env.PI_WEB_PORT;
   delete env.PORT;
-  const result = spawnSync(process.execPath, ["scripts/lan-server.mjs", "dev", "--no-runtime"], {
-    cwd: dir, encoding: "utf8", timeout: 30_000, env,
+  const child = spawn(process.execPath, ["scripts/lan-server.mjs", "dev", "--no-runtime"], {
+    cwd: dir, stdio: ["ignore", "pipe", "pipe"], env,
   });
-  assert.equal(result.status, 0, result.stderr);
-  const argv = nextArgv(result);
-  assert.ok(argv, `LAN dev printed no NEXT_ARGV: ${result.stdout}${result.stderr}`);
-  const port = Number(argv[argv.indexOf("-p") + 1]);
-  assert.equal(port, 30141, `the direct LAN server must take over the port already configured in Tailscale Serve: ${JSON.stringify(argv)}`);
-  assert.match(result.stdout, /first free port from 30141/);
+  t.after(() => stopChild(child));
+  const started = await waitForOutput(child, /LAN dev supervisor listening on 0\.0\.0\.0:30141/);
+  assert.match(started, /private Next\.js port 30142/);
+  const app = await getHttp(30141);
+  const output = await waitForOutput(child, /PI_TEST_NEXT_READY=127\.0\.0\.1:30142/);
+  const argv = nextArgv({ stdout: output });
+  assert.ok(argv, `LAN dev printed no NEXT_ARGV: ${output}`);
+  assert.equal(argv[argv.indexOf("-p") + 1], "30142", "Next listens privately; Tailscale Serve still targets public port 30141");
+  assert.equal(app.body, "PI_DESK_INTEGRATION_MARKER");
 });
 
 test("a checkout with no installed dependencies says npm ci, not Cannot find module", async (t) => {
