@@ -147,13 +147,13 @@ async function occupy(port) {
 function waitForOutput(child, pattern, timeoutMs = 20_000) {
   return new Promise((resolve, reject) => {
     let output = "";
-    const timer = setTimeout(() => reject(new Error("timed out waiting for " + pattern + ":\\n" + output)), timeoutMs);
+    const timer = setTimeout(() => reject(new Error("timed out waiting for " + pattern + ":\n" + output)), timeoutMs);
     const onData = (chunk) => {
       output += String(chunk);
       if (pattern.test(output)) { clearTimeout(timer); child.stdout.off("data", onData); resolve(output); }
     };
     child.stdout.on("data", onData);
-    child.once("exit", (code, signal) => { clearTimeout(timer); reject(new Error("launcher exited before readiness: " + code + "/" + signal + "\\n" + output)); });
+    child.once("exit", (code, signal) => { clearTimeout(timer); reject(new Error("launcher exited before readiness: " + code + "/" + signal + "\n" + output)); });
   });
 }
 
@@ -173,7 +173,7 @@ async function listenHttpSentinel(port, body) {
   const server = new Server();
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", resolve); });
   server.on("connection", (socket) => socket.once("data", () => {
-    socket.end("HTTP/1.1 200 OK\\r\\nContent-Length: " + Buffer.byteLength(body) + "\\r\\nConnection: close\\r\\n\\r\\n" + body);
+    socket.end("HTTP/1.1 200 OK\r\nContent-Length: " + Buffer.byteLength(body) + "\r\nConnection: close\r\n\r\n" + body);
   }));
   return server;
 }
@@ -197,7 +197,7 @@ test("dev:lan serves the requested port on 0.0.0.0 and leaves 30141/30142 listen
   const env = { ...process.env, PI_WEB_ALLOW_UNAUTHENTICATED: "1", PI_WEB_GATEWAY_PORT: "30143", PI_WEB_GATEWAY_NEXT_PORT: "30144", PI_TEST_NEXT_LISTEN: "1", PI_WEB_NEXT_LOG: path.join(dir, "next-server.log") };
   const child = spawn(process.execPath, ["scripts/lan-server.mjs", "dev", "--port", "30168", "--no-runtime"], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
   t.after(() => stopChild(child));
-  const output = await waitForOutput(child, /PI_TEST_NEXT_READY=0\\.0\\.0\\.0:30168/);
+  const output = await waitForOutput(child, /PI_TEST_NEXT_READY=0\.0\.0\.0:30168/);
   assert.match(output, /LAN dev server port: 30168 · as requested/);
   const app = await getHttp(30168);
   assert.equal(app.status, 200);
@@ -215,13 +215,13 @@ test("dev:lan shuts down a previously running gateway owned by the same checkout
     let requestText = "";
     socket.on("data", (chunk) => {
       requestText += String(chunk);
-      if (!requestText.includes("\\r\\n\\r\\n")) return;
+      if (!requestText.includes("\r\n\r\n")) return;
       const isStatus = requestText.startsWith("GET /__gateway/status");
       const isShutdown = requestText.startsWith("POST /__gateway/shutdown");
-      const token = requestText.match(/x-pi-gateway-shutdown-token: ([^\\r\\n]+)/i)?.[1];
+      const token = requestText.match(/x-pi-gateway-shutdown-token: ([^\r\n]+)/i)?.[1];
       const allowed = isStatus || (isShutdown && token === "lan-integration-token");
       const body = isStatus ? JSON.stringify({ gateway: "running", cwd: dir }) : JSON.stringify({ stopping: allowed && isShutdown });
-      socket.end("HTTP/1.1 " + (allowed ? "200 OK" : "403 Forbidden") + "\\r\\nContent-Type: application/json\\r\\nContent-Length: " + Buffer.byteLength(body) + "\\r\\nConnection: close\\r\\n\\r\\n" + body);
+      socket.end("HTTP/1.1 " + (allowed ? "200 OK" : "403 Forbidden") + "\r\nContent-Type: application/json\r\nContent-Length: " + Buffer.byteLength(body) + "\r\nConnection: close\r\n\r\n" + body);
       if (isShutdown && token === "lan-integration-token") gateway.close();
     });
   });
@@ -229,7 +229,7 @@ test("dev:lan shuts down a previously running gateway owned by the same checkout
   const env = { ...process.env, PI_WEB_ALLOW_UNAUTHENTICATED: "1", PI_WEB_GATEWAY_PORT: "30143", PI_WEB_GATEWAY_NEXT_PORT: "30144", PI_WEB_GATEWAY_SHUTDOWN_TOKEN: "lan-integration-token", PI_TEST_NEXT_LISTEN: "1", PI_WEB_NEXT_LOG: path.join(dir, "next-server.log") };
   const child = spawn(process.execPath, ["scripts/lan-server.mjs", "dev", "--port", "30168", "--no-runtime"], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
   t.after(() => stopChild(child));
-  const output = await waitForOutput(child, /PI_TEST_NEXT_READY=0\\.0\\.0\\.0:30168/);
+  const output = await waitForOutput(child, /PI_TEST_NEXT_READY=0\.0\.0\.0:30168/);
   assert.match(output, /stopped this checkout's host gateway on port 30143/);
   assert.equal((await getHttp(30168)).body, "PI_DESK_INTEGRATION_MARKER");
   assert.equal(gateway.listening, false, "the previously running owned gateway was stopped");
