@@ -10678,10 +10678,6 @@ html.dark {
   background: transparent !important;
   color: var(--text-muted);
 }
-.artifact-panel-toolbar .file-viewer-mode-button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
 .artifact-panel-versions {
   display: inline-flex;
   align-items: center;
@@ -10728,7 +10724,7 @@ html.dark {
   transform: scale(var(--mermaid-preview-zoom, 1));
   transform-origin: top center;
 }
-/* The panel toolbar already has Source / Copy / Download. */
+/* The panel toolbar already has Copy / Download. */
 .artifact-panel-body > .markdown-code-block > .markdown-code-header {
   display: none;
 }
@@ -12934,12 +12930,8 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   height: 16px;
 }
 
-/* The artifact panel's Source/Preview switch is a segmented control, not a row of
-   chips: square corners and the row's full height. Its two tabs share an edge, a plate
-   at rest, and a stronger plate on hover. The file header uses one File Mode menu button
-   and opts out of these segmented-tab rules. */
-.file-viewer-toolbar .file-viewer-mode-switch,
-.artifact-panel-toolbar .file-viewer-mode-switch {
+/* The file mode menu wrapper shares the header's full-height, flush alignment. */
+.file-viewer-toolbar .file-viewer-mode-switch {
   /* The plate at rest is the header's ink at its weakest, not `--surface` mixed over
      the header: the file header's page is darker than the surface a control is raised
      on, so a surface plate painted a hole in the strip for every tab that is not the
@@ -12959,17 +12951,13 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
      header's rule and the label sat low. */
   height: calc(var(--panel-header-h) - var(--hairline));
   min-height: 0;
-  /* The artifact strip's box is the whole of its two tabs. As a flex item its default is to shrink,
-     and a header under pressure must not make the tabs narrower than their content. */
+  /* Keep the wrapper from shrinking under header pressure. */
   flex: 0 0 auto;
   align-items: center;
   border: 0;
   border-radius: 0;
   overflow: visible;
-  /* The shared segmented control (the settings rows) pads its track and paints its own
-     plate. Here the strip is the header's own row, so both are the header's: an inset
-     track was a band of the strip's plate in front of the first tab — the gap before
-     the first artifact tab — and a plate under the strip drew a box inside a row that has none. */
+  /* The wrapper is flush with the header; the menu button paints its own hover plate. */
   padding: 0;
   background: transparent;
   /* The dark theme's groove shadow belongs to a track that insets its keys. This strip is
@@ -12980,21 +12968,12 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   justify-content: flex-start;
 }
 
-/* The file mode menu is the row's last thing, so it closes the row: its trailing tab's plate
-   meets the header's right edge. The row's inline-end padding sat behind the strip as
-   a band of bare header — a gap after "Edit" that made the strip look like it stopped
-   short of the row it ends. The strip takes that padding back. The number is the row's
-   own token, so the narrow-header rules move the edge and the strip follows.
-
-   The artifact viewer's row is excluded: its strip is followed by Copy and Download, so
-   it is not that row's last thing and a strip that pulled its neighbours left would
-   push the download onto the edge. */
-.file-viewer-toolbar:not(.artifact-panel-toolbar) .file-viewer-mode-switch {
+/* The file mode menu closes the header row and uses the header's trailing edge. */
+.file-viewer-toolbar .file-viewer-mode-switch {
   margin-inline-end: calc(var(--file-header-pad-inline-end) * -1);
 }
 
-.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button,
-.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button {
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button {
   height: calc(var(--panel-header-h) - var(--hairline));
   min-height: 0;
   flex: 0 0 auto;
@@ -13006,36 +12985,6 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   font-weight: var(--fw-regular);
 }
 
-/* No line on the artifact strip's edges: not before "Source", not after "Preview" (2026-12, by
-   request), and nothing under the active tab. The row's own `border-bottom` is the only
-   rule the strip meets, and the seams between the tabs are the tabs' own. A line at
-   either end painted a seam between the strip and the controls around it, and the inset
-   base line under the lit tab drew a second rule right on top of the header's own — a
-   bottom edge deeper than every resting tab, which read as the tab pressing into the row
-   instead of the tab the row is closed by. The lit glyph says which tab is open. */
-
-.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"],
-.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"] {
-  /* Activating a tab changes no background. The lit tab wears **the plate its neighbours
-     wear** (`--tab-plate`), so the strip stays one band and the only thing that moves when
-     a view is picked is the glyph (2026-12, by request). The lit tab used to paint the row's
-     deep plate (`--file-header-plate-on`, and before that the raised `--surface`): four
-     boxes of which one was filled lighter, so the strip read as a tab lifted out of the row
-     and the pointer's own plate was pre-empted on the box the cursor is aiming at. This is
-     the row's own language: the plate belongs to the pointer, the state belongs to the ink
-     — `--accent`, the ink every other switch in this row wears when it is on (`@` mention,
-     word wrap, the document menus, the outline). */
-  background: var(--tab-plate);
-  color: var(--accent);
-  /* No raised shadow, and never the base rule's: its 1px blur fell on the header's
-     `border-bottom` under the lit tab and made that stretch of the row's rule deeper than
-     the tabs at rest (2026-12, by request). */
-  box-shadow: none;
-  /* The strip's tab keeps the resting weight in both states — pinned here, and the shared
-     segmented control stopped bolding a selected key (2026-07). */
-  font-weight: var(--fw-regular);
-}
-
 /* The row of the header's plain controls (the download, the copy, the document
    menus): the same cap as a control in it, so the row the header carries is never
    taller than the header.
@@ -13043,34 +12992,14 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
    And the row's order is the DOM's. Upstream gives this group `order: -1`, which pulled
    the mention and the wrap to the leading edge of the controls cluster — ahead of the
    document menus and the watcher's dot — so the controls that answer for the text on
-   screen were split in two: `@`, wrap, then dot, outline, Download, then the strip. The
-   strip closes the row and its first tab is "Source", so every one of these belongs in
-   front of it, read left to right in the order the row is built: dot, mention, wrap,
-   outline, Download, then Preview / Diff / Edit. */
+   screen were split in two: `@`, wrap, then dot, outline, Download, then the File Mode
+   menu. It closes the row, so the controls read left to right: dot, mention, wrap, outline,
+   Download, then File Mode. */
 .file-viewer-toolbar .file-viewer-actions,
 .artifact-panel-toolbar .file-viewer-actions {
   height: var(--panel-header-control-h);
   align-items: center;
   order: 0;
-}
-
-/* Scoped to the strip. This pair used to be unqualified by `.file-viewer-mode-switch`, so it
-   reached every `.file-viewer-mode-button` in the row — the outline's toggle and the two document
-   menus wore a tab's plate and a tab's hover while their neighbours wore none, which is the plate
-   the reader saw on two chips out of six. The strip's tabs keep the tab language; the row's chips
-   are plated by the family rule above. */
-.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:not([aria-pressed="true"]),
-.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:not([aria-pressed="true"]) {
-  background: var(--tab-plate);
-}
-
-/* Hover is the stronger plate, so every tab answers the pointer — the open one included.
-   It is written after the lit rule, at equal weight, so the lit tab lifts under the cursor
-   while keeping its accent glyph: the base `:hover` ink rule is 0-3-0 and loses to the lit
-   rule's 0-4-0. A tab that is on is still a tab the reader is about to press. */
-.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:hover:not(:disabled),
-.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:hover:not(:disabled) {
-  background: var(--tab-plate-hover);
 }
 
 @media (pointer: coarse) {
@@ -13082,11 +13011,8 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   }
 }
 
-/* The file header uses one File Mode button with a glyph and caret. The artifact
-   strip keeps its two tab labels accessible and available as tooltips without
-   painting them into the row. */
-.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button,
-.artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button {
+/* The mode button's target remains wide enough for its glyph and caret. */
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button {
   /* 30px is the glyph's box (14px) with the tab's 6px of plate on each side — the width a
      30px target needs on a thumb, and the width the strip's floor is built from. */
   min-width: 30px;
@@ -13101,8 +13027,7 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
 }
 
 .file-viewer-mode-label {
-  /* The tab's word, kept and never drawn. The tab is `position: relative` (the segmented
-     rule above), so the box collapses inside it and moves nothing. */
+  /* The button's accessible label is kept in the DOM but clipped from view. */
   position: absolute;
   width: 1px;
   height: 1px;
@@ -13128,10 +13053,8 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
    press plate on the squeeze, and accent **ink** while its menu is open — exactly the family
    rule the mention, the wrap, the outline and the two document menus follow.
 
-   The selectors repeat the strip's prefix and add the button's own class, so they tie with
-   the strip's tab rules at equal weight and take them by source order; the backgrounds carry
-   `!important` as the chip family's states do. The artifact viewer keeps the strip: its row
-   is a two-tab Source/Preview pair with Copy and Download after it, not this row. */
+   The selectors repeat the wrapper's prefix and add the button's own class, so the button's
+   own hover and open states override the wrapper's neutral base. */
 .file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button.file-viewer-mode-menu {
   display: inline-flex;
   align-items: center;
