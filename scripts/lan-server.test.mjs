@@ -30,13 +30,13 @@ test("the LAN scripts start Next through the launcher that marks the server as e
 });
 
 test("LAN Next child uses the same owned process-group lifecycle as the normal dev launcher", () => {
-  assert.match(source, /spawnOwnedChildProcess,?\\s*\\}/);
-  assert.match(source, /spawnOwnedChildProcess\\(process\\.execPath, getNextNodeArgs\\(nextBin,/);
-  assert.match(source, /wireChildProcessLifecycle\\(startNext\\(\\), process, undefined, console\\.error, \\{ restart: startNext \\}\\)/);
-  assert.match(devServerSource, /spawnOwnedChildProcess\\(/);
-  assert.match(devServerSource, /getNextNodeArgs\\(nextBin, nextArgs\\)/);
+  assert.ok(source.includes("spawnOwnedChildProcess"), "LAN launcher uses owned process-group spawning");
+  assert.ok(source.includes("getNextNodeArgs"), "LAN launcher uses the shared Next Node arguments");
+  assert.ok(source.includes("spawnOwnedChildProcess(process.execPath, getNextNodeArgs(nextBin,"));
+  assert.ok(source.includes("wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext })"));
+  assert.ok(devServerSource.includes("spawnOwnedChildProcess("));
+  assert.ok(devServerSource.includes("getNextNodeArgs(nextBin, nextArgs)"));
 });
-
 test("ensureGateway false skips gateway startup without taking gateway lifecycle ownership", () => {
   const start = runtimeSource.indexOf("export async function ensureRuntime");
   const end = runtimeSource.indexOf("export function runtimeLaunchLine", start);
