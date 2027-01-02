@@ -1308,9 +1308,10 @@ test("the stream follow never scrolls the pinned prompt row", () => {
   // the pinned row owns the scrollport; the band's growth belongs to the band.
   assert.match(
     source,
-    /if \(!pendingScrollToUserRef\.current && !promptAnchorActiveRef\.current && isNearBottomRef\.current && liveFollowFrameRef\.current === null\)/,
+    /if \(!pendingScrollToUserRef\.current && !promptAnchorActiveRef\.current && isNearBottomRef\.current\)/,
     "the follow's schedule is gated on the anchor, beside the row-ownership gate",
   );
+  assert.match(source, /liveFollowSchedulerRef\.current\?\.schedule\([\s\S]*?sessionGenerationRef\.current/);
   assert.match(
     source,
     /if \(isNearBottomRef\.current && !promptAnchorActiveRef\.current\) scrollToBottom\("auto"\);/,
@@ -1332,6 +1333,16 @@ test("resize-driven tail synchronization uses actual geometry and respects viewp
   assert.match(syncSource, /!isNearBottomRef\.current/);
   assert.match(syncSource, /promptAnchorActiveRef\.current/);
   assert.match(syncSource, /pendingScrollToUserRef\.current/);
-  assert.match(syncSource, /Math\.max\(0, container\.scrollHeight - container\.clientHeight\)/);
+  assert.match(syncSource, /syncChatTailToBottom\(container, true\)/);
   assert.match(syncSource, /previousScrollTopRef\.current = container\.scrollTop/);
+});
+
+
+test("live tail-follow frames are generation-bound and invalidated on scroll, navigation, session change, and unmount", () => {
+  assert.match(source, /createTailFollowScheduler/);
+  assert.match(source, /sessionHookMountedRef\.current && sessionGenerationRef\.current === generation/);
+  assert.match(source, /if \(!isAttached\) cancelLiveFollowFrame\(\)/);
+  assert.match(source, /cancelLiveFollowFrame\(\);\s*sessionGenerationRef\.current \+= 1/);
+  assert.match(source, /return \(\) => \{[\s\S]*?sessionHookMountedRef\.current = false;[\s\S]*?cancelLiveFollowFrame\(\)/);
+  assert.match(source, /const syncScrollToTail = useCallback\(\(\) => \{[\s\S]*?syncChatTailToBottom\(container, true\)/);
 });

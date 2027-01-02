@@ -100,6 +100,7 @@ import { scheduledApi, ScheduledApiError, type TaskInput } from "@/lib/scheduled
 import { onScheduledTaskEvent, refreshScheduledTasks, retainScheduledTaskStream, upsertScheduledTask } from "./useScheduledTasks";
 import type { ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { buildSendLaterTaskInput, readSendLaterDockIds, sendLaterTimeIsValid, uniqueSendLaterName } from "@/lib/send-later";
+import { createTailFollowScheduler, syncChatTailToBottom } from "@/lib/chat-tail-follow";
 
 export interface SessionData {
   sessionId: string;
@@ -961,7 +962,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const pendingScrollToUserRef = useRef(false);
   const isNearBottomRef = useRef(true);
   const previousScrollTopRef = useRef(0);
-  const liveFollowFrameRef = useRef<number | null>(null);
+  const liveFollowSchedulerRef = useRef<ReturnType<typeof createTailFollowScheduler> | null>(null);
+  if (liveFollowSchedulerRef.current === null) {
+    liveFollowSchedulerRef.current = createTailFollowScheduler(
+      (callback) => requestAnimationFrame(callback),
+      (frame) => cancelAnimationFrame(frame),
+    );
+  }
+  const cancelLiveFollowFrame = useCallback(() => {
+    liveFollowSchedulerRef.current?.cancel();
+  }, []);
   const executeBashRef = useRef<(command: string, excludeFromContext: boolean) => Promise<void> | undefined>(undefined);
   const handleNavigateRef = useRef<((entryId: string) => Promise<boolean>) | undefined>(undefined);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1351,8 +1361,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       || promptAnchorActiveRef.current
       || pendingScrollToUserRef.current
     ) return;
-    const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
-    container.scrollTop = maxScrollTop;
+    if (!syncChatTailToBottom(container, true)) return;
     previousScrollTopRef.current = container.scrollTop;
   }, []);
 
@@ -1384,6 +1393,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // let a pending bubble leak into the next session's opening read.
     optimisticPendingMessageRef.current = null;
     optimisticUserMessageKeyRef.current = null;
+    cancelLiveFollowFrame();
     sessionGenerationRef.current += 1;
     if (previousIdentity && scrollContainerRef.current) {
       const container = scrollContainerRef.current;
@@ -3598,13 +3608,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         // Live-follow the streaming output only when the user is already near
         // the bottom of the message list. If they scrolled up, leave them there.
-        if (!pendingScrollToUserRef.current && !promptAnchorActiveRef.current && isNearBottomRef.current && liveFollowFrameRef.current === null) {
-          // Defer the scroll so React has time to update the DOM with the new
-          // streaming content; otherwise scrollIntoView may target stale layout.
-          liveFollowFrameRef.current = requestAnimationFrame(() => {
-            liveFollowFrameRef.current = null;
-            if (isNearBottomRef.current && !promptAnchorActiveRef.current) scrollToBottom("auto");
-          });
+        if (!pendingScrollToUserRef.current && !promptAnchorActiveRef.current && isNearBottomRef.current) {
+          // Coalesce streaming bursts, but bind the frame to this session generation.
+          // Cancellation invalidates even a callback the browser has already dequeued.
+          liveFollowSchedulerRef.current?.schedule(
+            sessionGenerationRef.current,
+            (generation) => sessionHookMountedRef.current && sessionGenerationRef.current === generation,
+            () => {
+              if (isNearBottomRef.current && !promptAnchorActiveRef.current) scrollToBottom("auto");
+            },
+          );
         }
         break;
       }
@@ -5854,10 +5867,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const scrollToMessage = useCallback((element: HTMLElement, viewportOffset = 16) => {
     const container = scrollContainerRef.current;
     if (!container) return;
-    if (liveFollowFrameRef.current !== null) {
-      cancelAnimationFrame(liveFollowFrameRef.current);
-      liveFollowFrameRef.current = null;
-    }
+    cancelLiveFollowFrame();
     initialScrollDoneRef.current = true;
     pendingScrollToUserRef.current = false;
     isNearBottomRef.current = false;
@@ -5881,10 +5891,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
     const targetTop = Math.min(Math.max(0, elAbsTop - 16), maxScrollTop);
 
-    if (liveFollowFrameRef.current !== null) {
-      cancelAnimationFrame(liveFollowFrameRef.current);
-      liveFollowFrameRef.current = null;
-    }
+    cancelLiveFollowFrame();
     isNearBottomRef.current = true;
     previousScrollTopRef.current = targetTop;
     container.scrollTo({ top: targetTop, behavior: "auto" });
@@ -5912,10 +5919,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       previousScrollTopRef.current = scrollTop;
       const shouldShow = shouldShowScrollToLatest(scrollTop, clientHeight, scrollHeight);
       setShowScrollToBottom((previous) => (previous === shouldShow ? previous : shouldShow));
-      if (!isAttached && liveFollowFrameRef.current !== null) {
-        cancelAnimationFrame(liveFollowFrameRef.current);
-        liveFollowFrameRef.current = null;
-      }
+      if (!isAttached) cancelLiveFollowFrame();
     }
   }, []);
 
@@ -6078,10 +6082,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           deleteSessionViewSnapshot(sid);
         }
       }
-      if (liveFollowFrameRef.current !== null) {
-        cancelAnimationFrame(liveFollowFrameRef.current);
-        liveFollowFrameRef.current = null;
-      }
+      cancelLiveFollowFrame();
       bashRecoveryIdRef.current += 1;
       cancelEventStreamGrace();
       eventConnectionRef.current?.close("session-identity-cleanup");
