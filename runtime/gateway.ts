@@ -62,7 +62,7 @@ export interface RemoteGatewayOptions {
  */
 export function gatewayPort(env: NodeJS.ProcessEnv = process.env): number {
   const value = Number(env.PI_WEB_GATEWAY_PORT);
-  return Number.isInteger(value) && value >= 0 && value <= 65_535 ? value : GATEWAY_PORT;
+  return Number.isInteger(value) && value > 0 && value <= 65_535 ? value : GATEWAY_PORT;
 }
 
 
