@@ -13069,7 +13069,7 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
    screen were split in two: `@`, wrap, then dot, outline, Download, then the strip. The
    strip closes the row and its first tab is "Source", so every one of these belongs in
    front of it, read left to right in the order the row is built: dot, mention, wrap,
-   outline, Download, then Source / Preview / Diff / Edit. */
+   outline, Download, then Preview / Diff / Edit. */
 .file-viewer-toolbar .file-viewer-actions,
 .artifact-panel-toolbar .file-viewer-actions {
   height: var(--panel-header-control-h);
@@ -16079,7 +16079,7 @@ html.native-desktop :is(
     background: var(--workbench-bg);
   }
   /* Each column keeps its own plate at this tier: the file's header rows are the file's
-     plate (`--file-header-bg`, the colour of the Source / Preview / Diff / Edit page under
+     plate (`--file-header-bg`, the colour of the Preview / Diff / Edit page under
      them), and the file list's row is the sidebar's plate. They used to go transparent and
      show the conversation's page, so the header sat in one colour and the text under it in
      another. The `--separator` rule each row carries stays. */
@@ -23027,7 +23027,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   font-size: var(--fs-micro);
 }
 
-/* The panel's tab rows are the file header's `Source / Preview / Diff / Edit` strip, in
+/* The panel's tab rows are the file header's `Preview / Diff / Edit` strip, in
    glyphs: the same two plates and the same hover plate, no shadow, the resting weight in
    both states, square corners, and segments as tall as the row that carries them (the
    strip stretches and its segments stretch inside it, so a tab stops on the row's own
@@ -26402,7 +26402,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
      number as the default it starts from. An outline that reflows, and covers, the text it
      points at is a bad way to read a file, so the share below stays the cap. */
   width: var(--file-toc-width, 268px);
-  /* The floor is the header's mode strip — `Source / Preview / Diff / Edit` — measured by
+  /* The floor is the header's mode strip — `Preview / Diff / Edit` — measured by
      components/FileViewer.tsx and written here as `--file-toc-min-width`: the column narrows to
      exactly the strip and never to a sliver narrower than it (the ask, 2026-12, twice). 160px is
      the fallback a file with a single view gets, before anything is measured. */
@@ -27790,7 +27790,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
    one flush strip (`gap: 0`, no track of its own), a tab at rest on the lightest plate
    the header's strip uses, and the one that is on raised on the same selected surface
    and shadow. It used to be a bare label beside a rounded box, so the panel's two mode
-   switches — "Names / Content" here, "Source / Preview / Diff / Edit" in a file's
+   switches — "Names / Content" here, "Preview / Diff / Edit" in a file's
    header — read as two unrelated kinds of control. */
 /* The strip is the section's first row now: the search that is on rides under it, so the
    switch takes no top margin of its own.
@@ -28259,7 +28259,7 @@ button.workspace-search-file-head:hover {
 }
 
 /* The line a reveal request jumped to — a workspace search result, a link's line.
-   One fade, two surfaces: the source view's row (`.file-source-line.is-revealed`)
+   One fade, two surfaces: the editor's revealed line
    and Monaco's painted line (the decoration's class). A jump that lands silently
    reads as a click that did nothing. */
 @keyframes reveal-line-flash {
