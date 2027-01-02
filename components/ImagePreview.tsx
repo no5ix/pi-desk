@@ -143,9 +143,8 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
   // once when momentum is first identified, or at the gesture's end when the input
   // has no momentum (for example, a conventional mouse wheel).
   const requestWheelStep = useCallback((direction: -1 | 1) => {
-    const pending = pendingWheelDirectionsRef.current;
-    if (isAnimatingRef.current || pending.length > 0) {
-      pending.push(direction);
+    if (isAnimatingRef.current || pendingWheelDirectionsRef.current.length > 0) {
+      pendingWheelDirectionsRef.current.push(direction);
       return;
     }
     step(direction);
