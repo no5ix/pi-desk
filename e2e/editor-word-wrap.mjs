@@ -153,7 +153,7 @@ await page.waitForSelector(".monaco-editor", { timeout: 30_000 });
 const opened = await settle("true");
 assert.equal(opened.mode, "edit", "the viewer is in the Edit view, where Monaco owns the text");
 assert.ok(opened.editorWidth > 300, `the editor took the panel's width (${opened.editorWidth}px)`);
-assert.ok(opened.pressed !== null, "the header carries the word-wrap button in the Edit tab, not only in another view");
+assert.ok(opened.pressed !== null, "the Edit header carries the word-wrap button");
 assert.equal(opened.pressed, "true", "prose opens wrapped, and the button says so");
 assert.ok(wrapped(opened), `opened wrapped: no painted row wider than the editor (${opened.widestRow} vs ${opened.editorWidth})`);
 assert.ok((opened.paragraphRows ?? 0) > 1, `the long paragraph painted as ${opened.paragraphRows} rows`);
