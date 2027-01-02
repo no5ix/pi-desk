@@ -11753,8 +11753,7 @@ html.dark {
 
 /* syntax highlighter line numbers */
 .markdown-body span.linenumber,
-span.linenumber,
-
+span.linenumber {
   color: var(--vscode-editor-line-number) !important;
   font-style: normal !important;
 }
