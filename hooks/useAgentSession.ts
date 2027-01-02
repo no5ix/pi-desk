@@ -4517,6 +4517,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (!targetSessionId) {
         throw new Error("Unable to establish a conversation for this scheduled message");
       }
+      // Match ordinary Send: once the reserved session and prompt entrance are ready,
+      // promote the provisional page immediately. AppShell then removes the New Session
+      // project and branch pickers through its existing session-created transition, before
+      // the scheduled-task API call can delay the navigation.
+      if (!session && isNew
+        && sessionIdRef.current === targetSessionId
+        && sessionPropIdRef.current === null) {
+        promoteNewSession(targetSessionId, 0, message);
+      }
       // A targeted Send Later run keeps the conversation's own tools; its task preset is
       // descriptive metadata, not the tool allow-list used by the run. Do not put the user's
       // Send Later gesture behind get_tools: a just-created session may still be binding
@@ -4588,20 +4597,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // the chat, one of them a lie about the moment, is what the reader has to reconcile.
       // When the moment arrives the run delivers the prompt here and the card goes away.
       //
-      // The reservation is now a normal, durable session. Promote it only after the
-      // task exists, and only if this page still owns the provisional New Session view.
-      // Promotion uses zero messages: the scheduled prompt is still a waiting card, not a
-      // transcript row. Subsequent Send Later clicks read the promoted id from sessionIdRef.
+      // The scheduled prompt is still a waiting card, not a transcript row. The page
+      // was promoted above at the same lifecycle boundary as ordinary Send; clear its
+      // submitted draft only now that task creation has succeeded.
       if (!session && isNew && targetSessionId
         && sessionIdRef.current === targetSessionId
-        && sessionPropIdRef.current === null) {
-        promoteNewSession(targetSessionId, 0, message);
-        if (source === "dock") {
-          for (const key of new Set([sendDraftKey, targetSessionId])) {
-            if (!key) continue;
-            clearSentDraft(key);
-            clearDeviceCopy(key);
-          }
+        && sessionPropIdRef.current === null
+        && source === "dock") {
+        for (const key of new Set([sendDraftKey, targetSessionId])) {
+          if (!key) continue;
+          clearSentDraft(key);
+          clearDeviceCopy(key);
         }
       }
       // No success toast: the conversation shows the waiting card the instant the task exists,
