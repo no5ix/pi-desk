@@ -6,12 +6,18 @@ const source = await readFile(new URL("./FileViewer.tsx", import.meta.url), "utf
 const state = await readFile(new URL("../lib/file-viewer-state.ts", import.meta.url), "utf8");
 const menu = await readFile(new URL("./FileViewModeMenu.tsx", import.meta.url), "utf8");
 const icons = await readFile(new URL("./FileViewModeIcons.tsx", import.meta.url), "utf8");
+const shell = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
+const fuzzy = await readFile(new URL("../lib/file-fuzzy.ts", import.meta.url), "utf8");
+const styles = await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8");
 
 test("the file viewer has no Source mode, source renderer, or selected-line mention behavior", () => {
   assert.doesNotMatch(source, /SOURCE_VIEW_ENABLED|isFileDisplayModeEnabled|offeredFileDisplayModes|enabledFileDisplayMode/);
   assert.doesNotMatch(source, /effectiveDisplayMode === ["']source["']|displayMode === ["']source["']/);
   assert.doesNotMatch(source, /SyntaxHighlighter|SourceCodeRenderer|sourceHighlightWindow|file-source-view|file-source-line/);
   assert.doesNotMatch(source, /onMentionLines|SelectedLineRange|getSelectedSourceLineRange|mentionLineRange/);
+  assert.doesNotMatch(shell, /onMentionLines|handleFileLineMention|buildFileLineMentionText/);
+  assert.doesNotMatch(fuzzy, /buildFileLineMentionText/);
+  assert.doesNotMatch(styles, /file-source-view|file-source-line/);
 });
 
 test("the file mode model and menu expose only Preview, Diff, and Edit", () => {
