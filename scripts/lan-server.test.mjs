@@ -17,7 +17,9 @@ test("the LAN scripts start Next through the launcher that marks the server as e
   assert.match(source, /ensureRuntime\(\{ cwd: root, ensureGateway: false \}\)/);
   assert.match(source, /nextArgsFromCli = scriptArgs\.filter\(\(arg\) => arg !== "--no-runtime"\)/);
   assert.match(source, /stripPortArguments\(nextArgsFromCli\)/);
-  assert.match(source, /reservedGatewayPorts = new Set\(\[gatewayPort, gatewayNextPort\]\)/);
+  assert.match(source, /reservedGatewayPorts = new Set\(\[gatewayNextPort\]\)/);
+  assert.match(source, /const lanStartPort = gatewayPort/);
+  assert.match(source, /Tailscale Serve's stable HTTPS endpoint/);
   assert.match(source, /startPort: lanStartPort/);
   assert.match(source, /stopOwnedHostGateway\(\{ cwd: root \}\)/);
   assert.doesNotMatch(source, /portEnv\.PI_WEB_PORT = "30141"/);
@@ -72,19 +74,24 @@ test("the launcher rejects an unknown mode", () => {
   assert.match(result.stderr, /Usage/);
 });
 
-test("the LAN launcher reserves both gateway ports for direct serving", () => {
+test("the LAN launcher reuses the gateway's Tailscale Serve port but reserves the gateway Next port", () => {
   const env = {
     ...process.env,
     PI_WEB_ALLOW_UNAUTHENTICATED: "1",
     PI_WEB_GATEWAY_PORT: "30141",
     PI_WEB_GATEWAY_NEXT_PORT: "30142",
   };
-  for (const port of ["30141", "30142"]) {
-    const result = spawnSync(process.execPath, ["scripts/lan-server.mjs", "start", "--port", port], {
-      env,
-      encoding: "utf8",
-    });
-    assert.equal(result.status, 1, `port ${port} must not be accepted for direct LAN serving`);
-    assert.match(result.stderr, /reserved for the host gateway/);
-  }
+  const tailscalePort = spawnSync(process.execPath, ["scripts/lan-server.mjs", "start", "--port", "30141"], {
+    env,
+    encoding: "utf8",
+  });
+  assert.equal(tailscalePort.status, 0, tailscalePort.stderr);
+  assert.match(tailscalePort.stdout, /LAN start server port: 30141 · as requested/);
+
+  const gatewayNextPort = spawnSync(process.execPath, ["scripts/lan-server.mjs", "start", "--port", "30142"], {
+    env,
+    encoding: "utf8",
+  });
+  assert.equal(gatewayNextPort.status, 1);
+  assert.match(gatewayNextPort.stderr, /Port 30142 is reserved for the host gateway/);
 });
