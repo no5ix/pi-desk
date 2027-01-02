@@ -186,6 +186,14 @@ interface Props {
   /** The commit whose change to this file the Diff mode shows. */
   diffCommitSha?: string | null;
   /**
+   * The checkout the Diff mode reads, when the click that opened the tab came from
+   * the Git view. The Git view has its **own** repository folder, separate from the
+   * panel's file-list folder by design; asking `/api/git/diff` under the panel's
+   * folder answers "outside the project the panel has open" for a file the Git view
+   * had just listed. Without this prop the viewer's folder is the checkout.
+   */
+  diffCwd?: string | null;
+  /**
    * The other file of a "Select for Compare" pair. The Diff mode then reads
    * `/api/files/compare` (the two files as they are on disk) instead of the
    * working tree's diff, and the tab is the comparison — of a file with itself
@@ -1092,6 +1100,7 @@ export function FileViewer({
   sourceSessionId,
   diffSessionId,
   diffCommitSha,
+  diffCwd,
   compareWith,
   onOpenFile,
   onAtMention,
@@ -1159,7 +1168,7 @@ export function FileViewer({
   if (isDocumentPreviewPath(filePath)) {
     return <DocumentViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} initialPage={initialPage} watchEnabled={watchEnabled} />;
   }
-  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} diffSessionId={diffSessionId} diffCommitSha={diffCommitSha} compareWith={compareWith} onOpenFile={onOpenFile} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} revealLine={revealLine} revealToken={revealToken} onStateChange={onStateChange} watchEnabled={watchEnabled} onDirtyChange={onDirtyChange} initialDraft={initialDraft} onDraftChange={onDraftChange} documentKey={documentKey} saveLabelKey={saveLabelKey} languageOverride={languageOverride} onLanguageChange={onLanguageChange} indentOverride={indentOverride} onIndentChange={onIndentChange} previewEnabled={previewEnabled} />;
+  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} diffSessionId={diffSessionId} diffCommitSha={diffCommitSha} diffCwd={diffCwd} compareWith={compareWith} onOpenFile={onOpenFile} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} revealLine={revealLine} revealToken={revealToken} onStateChange={onStateChange} watchEnabled={watchEnabled} onDirtyChange={onDirtyChange} initialDraft={initialDraft} onDraftChange={onDraftChange} documentKey={documentKey} saveLabelKey={saveLabelKey} languageOverride={languageOverride} onLanguageChange={onLanguageChange} indentOverride={indentOverride} onIndentChange={onIndentChange} previewEnabled={previewEnabled} />;
 }
 
 function TextFileViewer({
@@ -1168,6 +1177,7 @@ function TextFileViewer({
   sourceSessionId,
   diffSessionId,
   diffCommitSha,
+  diffCwd,
   compareWith,
   onOpenFile,
   onAtMention,
@@ -2357,11 +2367,16 @@ function TextFileViewer({
   // the request goes with it, and the answer that never arrives changes no state.
   useEffect(() => () => compareAbortRef.current?.abort(), []);
 
+  // The checkout the Diff mode asks git under. A tab opened from a Git view row
+  // carries its own repository; every other tab diffs in the panel's folder. The
+  // two folders are decoupled on purpose (the Git view has its own checkout), so a
+  // request keyed on the panel's folder alone refused the Git row's own file.
+  const gitDiffCwd = diffCwd ?? cwd;
   const fetchGitDiff = useCallback(async (targetPath: string) => {
     preloadMonacoDiffForPaths([targetPath]);
     const requestId = ++gitDiffRequestRef.current;
     setGitDiffLoading(true);
-    if (!cwd) {
+    if (!gitDiffCwd) {
       setGitDiff(null);
       setGitDiffLoading(false);
       setGitDiffResolved(true);
@@ -2369,7 +2384,7 @@ function TextFileViewer({
     }
 
     try {
-      const params = new URLSearchParams({ cwd, path: targetPath });
+      const params = new URLSearchParams({ cwd: gitDiffCwd, path: targetPath });
       if (diffCommitSha) params.set("ref", diffCommitSha);
       const response = await fetch(`/api/git/diff?${params.toString()}`);
       const next = await response.json() as GitFileDiffResponse & { error?: string; reason?: string };
@@ -2396,7 +2411,7 @@ function TextFileViewer({
         setGitDiffResolved(true);
       }
     }
-  }, [cwd, diffCommitSha]);
+  }, [gitDiffCwd, diffCommitSha]);
 
   // The session's own record of the file, for the same diff view. A committed
   // change, or a file outside the repository, has no git diff; the session's
@@ -2552,7 +2567,7 @@ function TextFileViewer({
   // refusal for one path — a link that escapes the root — was shown as the state
   // of the next file the tab opened, because the denial was the one piece of diff
   // state no reset touched.
-  const diffIdentity = `${cwd ?? ""}|${filePath ?? ""}|${compareWith ?? ""}|${diffCommitSha ?? ""}|${diffSessionId ?? ""}`;
+  const diffIdentity = `${gitDiffCwd ?? ""}|${filePath ?? ""}|${compareWith ?? ""}|${diffCommitSha ?? ""}|${diffSessionId ?? ""}`;
   useEffect(() => {
     setGitDiff(null);
     setGitDiffDenial(null);

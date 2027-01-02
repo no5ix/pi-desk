@@ -28,6 +28,15 @@ export interface Tab {
   diffSessionId?: string | null;
   /** The commit a commit-panel file row opened: the Diff mode reads that commit. */
   diffCommitSha?: string | null;
+  /**
+   * The checkout the diff was asked for, when the click came from the Git view.
+   *
+   * The Git view reads **its own** repository, which is not the file list's folder;
+   * the Diff mode of a tab opened from a Git row must ask `/api/git/diff` under that
+   * repository. Asking under the panel's folder is what answered "outside the project
+   * the panel has open" for a file the Git view had just listed.
+   */
+  diffCwd?: string | null;
   /** The other file of a "Select for Compare" pair (`GET /api/files/compare`). */
   compareWith?: string | null;
   /**

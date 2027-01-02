@@ -26,6 +26,8 @@ interface OpenFileTabInput {
   diffSessionId?: string | null;
   /** The commit whose file the Diff mode reads, for a commit panel file row. */
   diffCommitSha?: string | null;
+  /** The checkout the Diff mode reads, when the click named one (a Git view row). */
+  diffCwd?: string | null;
   /** The other file of a "Select for Compare" pair. */
   compareWith?: string | null;
   tabId: string;
@@ -36,8 +38,8 @@ interface OpenFileTabInput {
  * comparison pair? The three are one choice (`openFileTab`), so they are asked for
  * and cleared together, and a plain open has to notice it is clearing one.
  */
-function tabCarriesDiffSource(tab: Pick<Tab, "diffSessionId" | "diffCommitSha" | "compareWith">): boolean {
-  return Boolean(tab.diffSessionId || tab.diffCommitSha || tab.compareWith);
+function tabCarriesDiffSource(tab: Pick<Tab, "diffSessionId" | "diffCommitSha" | "compareWith" | "diffCwd">): boolean {
+  return Boolean(tab.diffSessionId || tab.diffCommitSha || tab.compareWith || tab.diffCwd);
 }
 
 /**
@@ -91,6 +93,7 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
       sourceSessionId: input.sourceSessionId,
       diffSessionId: input.diffSessionId,
       diffCommitSha: input.diffCommitSha,
+      diffCwd: input.diffCwd,
       compareWith: input.compareWith,
       initialDisplayMode: input.modeHint,
       page: input.page,
@@ -124,11 +127,13 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
       : existing.revealLine !== input.revealLine);
   const namesDiffSource = input.diffSessionId !== undefined
     || input.diffCommitSha !== undefined
-    || input.compareWith !== undefined;
+    || input.compareWith !== undefined
+    || input.diffCwd !== undefined;
   const diffSourceChanged =
     (input.diffSessionId !== undefined && existing.diffSessionId !== input.diffSessionId)
     || (input.diffCommitSha !== undefined && existing.diffCommitSha !== input.diffCommitSha)
     || (input.compareWith !== undefined && existing.compareWith !== input.compareWith)
+    || (input.diffCwd !== undefined && existing.diffCwd !== input.diffCwd)
     // A plain open (no mode hint) of a tab that carries a diff is the reader
     // asking for the file, and the answer must be the file.
     || (!input.modeHint && !namesDiffSource && tabCarriesDiffSource(existing));
@@ -153,6 +158,7 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
     const namedSession = input.diffSessionId !== undefined ? input.diffSessionId : null;
     const namedCommit = input.diffCommitSha !== undefined ? input.diffCommitSha : null;
     const namedCompare = input.compareWith !== undefined ? input.compareWith : null;
+    const namedRepo = input.diffCwd !== undefined ? input.diffCwd : null;
     if (namesDiffSource) {
       if (tab.diffSessionId !== namedSession) next.diffSessionId = namedSession;
       if (tab.diffCommitSha !== namedCommit) {
@@ -163,6 +169,9 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
         next.compareWith = namedCompare;
         bumpRevision = true;
       }
+      // The repository is part of the source: the same file path diffed in another
+      // checkout is another question, and the viewer's diff identity moves with it.
+      if (tab.diffCwd !== namedRepo) next.diffCwd = namedRepo;
     }
     if (!input.modeHint && !namesDiffSource && tabCarriesDiffSource(tab)) {
       // Clearing is a source change with a mode in it: the tab stops being a diff
@@ -170,6 +179,7 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
       next.diffSessionId = null;
       next.diffCommitSha = null;
       next.compareWith = null;
+      next.diffCwd = null;
       // The tab claims **no** view of its own, so the shell's default answers when the
       // viewer opens it: the buffer on the desktop, the rendered document on the web, and
       // the file's own view for a file with neither. A view written here is a claim the

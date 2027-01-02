@@ -79,8 +79,10 @@ interface Props {
   onOpenFile: (filePath: string, fileName: string) => void;
   /** A file's diff, opened as a panel tab in the Diff mode. `commitSha` is the
    *  commit a commit-panel file row was clicked on: the tab reads that commit
-   *  against its parent, because a committed file has no working-tree diff. */
-  onOpenFileGitDiff?: (filePath: string, fileName: string, commitSha?: string) => void;
+   *  against its parent, because a committed file has no working-tree diff.
+   *  `repoCwd` is the checkout the panel reads — the repository the click named,
+   *  which is the panel's **own** folder, not the file list's. */
+  onOpenFileGitDiff?: (filePath: string, fileName: string, commitSha?: string, repoCwd?: string) => void;
   /** The app's own project list, for the switcher's Projects group: the sidebar's
    *  rows, in the sidebar's order, with the sidebar's display names. */
   projects?: { path: string; name: string }[];
@@ -971,9 +973,9 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   const openFileDiff = useCallback((repoPath: string, label?: string, commitSha?: string) => {
     const absolute = toAbsolutePath(repoPath);
     const name = label ?? absolute.split("/").pop() ?? absolute;
-    if (onOpenFileGitDiff) onOpenFileGitDiff(absolute, name, commitSha);
+    if (onOpenFileGitDiff) onOpenFileGitDiff(absolute, name, commitSha, target.cwd);
     else onOpenFile(absolute, name);
-  }, [toAbsolutePath, onOpenFile, onOpenFileGitDiff]);
+  }, [toAbsolutePath, target.cwd, onOpenFile, onOpenFileGitDiff]);
 
   // The Task Progress card's git glyph: the request to look at the commit page —
   // the changed files and the commit message, ready to check and commit.

@@ -233,3 +233,55 @@ test("a viewer report of the state the tab already carries changes nothing", () 
   const modeSaved = saveFileViewerState(tabs, tabA.id, 0, { ...tabA.viewerState, displayModePicked: true });
   assert.notStrictEqual(modeSaved, tabs, "a picked mode is news");
 });
+
+test("a git view diff tab carries the repository the click named", () => {
+  // The Git view reads **its own** checkout, not the panel's file-list folder. The
+  // diff request must be asked under the repository the click named — asking under
+  // the panel's folder is what answered "outside the project the panel has open"
+  // for a file the Git view had just listed (the package-lock.json report, 2026-01).
+  const tabs = openFileTab([], {
+    fileName: "package-lock.json",
+    filePath: "/repo/package-lock.json",
+    tabId: "file:/repo/package-lock.json",
+    modeHint: "diff",
+    diffCommitSha: null,
+    diffCwd: "/repo",
+  });
+  assert.equal(tabs[0].diffCwd, "/repo");
+
+  // The same path in another checkout is another question: the tab moves with it.
+  const moved = openFileTab(tabs, {
+    fileName: "package-lock.json",
+    filePath: "/repo/package-lock.json",
+    tabId: "file:/repo/package-lock.json",
+    modeHint: "diff",
+    diffCommitSha: null,
+    diffCwd: "/worktree/other",
+  });
+  assert.equal(moved[0].diffCwd, "/worktree/other");
+
+  // A plain open of the file clears the repository beside the other diff sources.
+  const plain = openFileTab(moved, {
+    fileName: "package-lock.json",
+    filePath: "/repo/package-lock.json",
+    tabId: "file:/repo/package-lock.json",
+  });
+  assert.equal(plain[0].diffCwd, null);
+});
+
+test("a diff source carried only by the repository is cleared by a plain open", () => {
+  // A working-tree diff from the commit panel names no commit and no session — the
+  // repository is the whole diff source, and tabCarriesDiffSource must know it, or a
+  // plain open leaves a tab claiming a diff view of a repository nobody asked for.
+  const tabs = openFileTab([], {
+    fileName: "a.ts",
+    filePath: "/repo/a.ts",
+    tabId: "file:/repo/a.ts",
+    modeHint: "diff",
+    diffCwd: "/repo",
+  });
+  assert.equal(tabs[0].diffCwd, "/repo");
+  const plain = openFileTab(tabs, { fileName: "a.ts", filePath: "/repo/a.ts", tabId: "file:/repo/a.ts" });
+  assert.equal(plain[0].diffCwd, null);
+  assert.equal(plain[0].initialDisplayMode, undefined);
+});

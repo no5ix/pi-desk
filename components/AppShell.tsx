@@ -2842,7 +2842,7 @@ export function AppShell() {
   const handleOpenFile = useCallback((
     filePath: string,
     fileName: string,
-    options?: { sourceSessionId?: string | null; modeHint?: "diff" | "edit"; page?: number; revealLine?: number; revealToken?: number; diffSessionId?: string | null; diffCommitSha?: string | null; compareWith?: string | null },
+    options?: { sourceSessionId?: string | null; modeHint?: "diff" | "edit"; page?: number; revealLine?: number; revealToken?: number; diffSessionId?: string | null; diffCommitSha?: string | null; diffCwd?: string | null; compareWith?: string | null },
   ) => {
     // A chat reads only its own folder. The panel's folder is the panel's, and a
     // file the panel is showing is always openable in the panel.
@@ -2855,6 +2855,7 @@ export function AppShell() {
     const modeHint = options?.modeHint;
     const diffSessionId = options?.diffSessionId;
     const diffCommitSha = options?.diffCommitSha;
+    const diffCwd = options?.diffCwd;
     const compareWith = options?.compareWith;
     const page = options?.page;
     // A compare tab is its own view: the same file opened plainly is a different
@@ -2872,6 +2873,7 @@ export function AppShell() {
       sourceSessionId,
       diffSessionId,
       diffCommitSha,
+      diffCwd,
       compareWith,
       tabId,
     }));
@@ -4131,6 +4133,7 @@ export function AppShell() {
           sourceSessionId={editorTab.sourceSessionId}
           diffSessionId={editorTab.diffSessionId}
           diffCommitSha={editorTab.diffCommitSha}
+          diffCwd={editorTab.diffCwd}
           // "Compare with X" lives on the tab, and the viewer is the one that reads
           // the pair. Without this prop the tab opened as the file's own text: the
           // second press of the workflow drew a plain editor, which is the bug the
@@ -4218,10 +4221,18 @@ export function AppShell() {
   // A file row of the Git panel opens its diff, not the file. A row of a commit
   // carries the commit, and the diff is that commit's change to the file; a row
   // of the working tree is answered by the working tree.
-  const handleGitPanelOpenFileDiff = useCallback((filePath: string, fileName: string, commitSha?: string) => {
+  const handleGitPanelOpenFileDiff = useCallback((filePath: string, fileName: string, commitSha?: string, repoCwd?: string) => {
     setGitPanelOpen(false);
-    handleOpenFile(filePath, fileName, { modeHint: "diff", diffCommitSha: commitSha ?? null });
-  }, [handleOpenFile]);
+    // The repository travels with the tab: the Git view's checkout is its **own**
+    // folder, and a diff asked under the file list's folder is the request that
+    // answered "outside the project the panel has open" for a file the Git view
+    // had just listed. The panel's validated gitFolder is the fallback.
+    handleOpenFile(filePath, fileName, {
+      modeHint: "diff",
+      diffCommitSha: commitSha ?? null,
+      diffCwd: repoCwd ?? gitFolder ?? null,
+    });
+  }, [handleOpenFile, gitFolder]);
   /**
    * A git view refusal is said by the git view's own bottom status row — the
    * warning triangle, the words on one line, the whole answer in the tip

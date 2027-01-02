@@ -60,6 +60,8 @@ export interface PersistedPanelFileTab {
   diffSessionId?: string | null;
   /** The commit a commit-panel row opened. */
   diffCommitSha?: string | null;
+  /** The checkout a Git view row opened the diff against (not the panel's folder). */
+  diffCwd?: string | null;
   /** The other file of a "Select for Compare" pair. */
   compareWith?: string | null;
   /** The mode the tab was in: preview, diff, or edit. */
@@ -247,6 +249,7 @@ function readFileTabs(value: unknown): PersistedPanelFileTab[] {
       sourceSessionId: typeof record.sourceSessionId === "string" ? record.sourceSessionId : null,
       diffSessionId: typeof record.diffSessionId === "string" ? record.diffSessionId : null,
       diffCommitSha: typeof record.diffCommitSha === "string" ? record.diffCommitSha : null,
+      diffCwd: typeof record.diffCwd === "string" ? record.diffCwd : null,
       compareWith,
     };
     // Prefer a supported explicit open hint, then a supported reported mode.

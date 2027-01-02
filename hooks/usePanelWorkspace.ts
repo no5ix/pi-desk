@@ -105,6 +105,7 @@ export function panelWorkspaceRecord(options: UsePanelWorkspaceOptions): PanelWo
         sourceSessionId: tab.sourceSessionId ?? null,
         diffSessionId: tab.diffSessionId ?? null,
         diffCommitSha: tab.diffCommitSha ?? null,
+        diffCwd: tab.diffCwd ?? null,
         compareWith: tab.compareWith ?? null,
         displayMode: tab.initialDisplayMode ?? tab.viewerState?.displayMode,
         // Whether the reader chose that view, or the shell's default put it there. Only the
@@ -177,6 +178,7 @@ function fileTabsFromWorkspace(workspace: PanelWorkspace): Tab[] {
     sourceSessionId: tab.sourceSessionId ?? null,
     diffSessionId: tab.diffSessionId ?? null,
     diffCommitSha: tab.diffCommitSha ?? null,
+    diffCwd: tab.diffCwd ?? null,
     compareWith: tab.compareWith ?? null,
     // The record is not a caller's open hint. Its view is restored as a **choice** only
     // when the record says the reader chose it; a view the record inherited from the shell's
