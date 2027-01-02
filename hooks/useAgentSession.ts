@@ -364,6 +364,14 @@ const PROMPT_SETTLE_POLL_MS = 600;
 const PROMPT_SETTLE_MAX_MS = 20_000;
 const EVENT_STREAM_IDLE_GRACE_MS = 30_000;
 const AGENT_STATE_RECONCILE_MS = 15_000;
+/**
+ * A Stop the runtime accepted settles the page's view of the run at once; one bounded
+ * beat later the page re-reads the transcript so the aborted run's committed rows land.
+ * The SDK appends them while the run unwinds, so this is the reader's Stop seeing its
+ * final shape without waiting on the events stream (a run that ignores the abort
+ * signal emits no settle frames - docs/agents/sessions.md).
+ */
+const STOPPED_RUN_RELOAD_MS = 1_500;
 const BASH_STATE_RECONCILE_MS = 1_000;
 /**
  * How long an assistant row that ends on a model error (`stopReason === "error"`: a 404
@@ -2476,9 +2484,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   addNoticeRef.current = addNotice;
 
   // Send the Stop for a running session. The UI is already in the stopping state (the
-  // click set it); the run's settle events clear it. A refused Stop clears it at once and
-  // says so, because the run is live and the reader must know the button did not take.
-  const requestSessionStop = useCallback(async (sid: string, clientRunId?: string): Promise<void> => {
+  // click set it); the answer decides what the press does next: an accepted Stop is
+  // answered `true` and handleAbort settles the page's view of the run at once (a run
+  // that ignores the abort signal emits no settle frames, and waiting for one left the
+  // disc breathing), and a refused Stop clears the acknowledgement at once and says so,
+  // because the run is live and the reader must know the button did not take.
+  const requestSessionStop = useCallback(async (sid: string, clientRunId?: string): Promise<boolean> => {
     try {
       // Stop is the one command whose answer depends on a run that may be stuck: a run in
       // `waiting_model` with the stall abort disabled unwinds when the provider answers, which
@@ -2503,6 +2514,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       );
       const body = (await response.json().catch(() => ({}) as unknown)) as { error?: string };
       if (!response.ok || body.error) throw new Error(body.error ?? `HTTP ${response.status}`);
+      return true;
     } catch (e) {
       console.error("Failed to abort:", e);
       stoppingRef.current = false;
@@ -2511,6 +2523,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         type: "warning",
         message: isRequestTimeout(e) ? t("chat.stopStalled") : t("chat.stopFailed"),
       });
+      return false;
     }
   }, [addNotice, t]);
 
@@ -3092,6 +3105,46 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (sid) scheduleEventStreamClose(sid);
     }
   }, [loadSession, notifyPromptStage, onAgentEnd, scheduleEventStreamClose, settleUiStage, endRunTiming]);
+
+  /**
+   * Settle this page's view of a run whose Stop the runtime accepted. The server applies
+   * the abort signal synchronously and arms the wrapper's forced teardown
+   * (lib/rpc-manager.ts `case "abort"`): the reader's stop-immediately is the signal, not
+   * the unwind. A run held by a promise that ignores the signal - an extension handler, a
+   * request that never returns (docs/agents/sessions.md) - emits no `agent_settled` /
+   * `prompt_done` at all, and waiting for those frames left the composer's disc breathing
+   * with every later Stop press swallowed by the in-flight guard. The end is told as
+   * `aborted`, so no completion sound and no completion notice fire
+   * (components/ChatWindow.tsx), and the unwinding run's late settle frames are refused
+   * by the same `agentRunningRef` guards that refuse a dropped stream's stragglers.
+   */
+  const settleStoppedRun = useCallback((runId: number, sessionGeneration: number) => {
+    const sid = sessionIdRef.current;
+    if (!sid || promptRunIdRef.current !== runId || sessionGenerationRef.current !== sessionGeneration) return;
+    const promptWasPending = rpcPromptPendingRef.current;
+    const agentWasActive = sdkAgentActiveRef.current;
+    rpcPromptPendingRef.current = false;
+    sdkAgentActiveRef.current = false;
+    optimisticUserMessageKeyRef.current = null;
+    optimisticPendingMessageRef.current = null;
+    setRunStall(null);
+    setServerToolCallIds(NO_TOOL_CALL_IDS);
+    setIsCompacting(false);
+    const wasRunning = settleUiStage();
+    if (promptWasPending) notifyPromptStage(runId, true);
+    else if (agentWasActive && wasRunning) onAgentEnd?.(endRunTiming(true));
+    setTimeout(() => {
+      // The SDK appends the aborted run's final rows as it unwinds; one guarded read
+      // lands them. A new run, a session switch, or a fresh page generation refuses it.
+      if (
+        sessionIdRef.current === sid
+        && promptRunIdRef.current === runId
+        && sessionGenerationRef.current === sessionGeneration
+      ) {
+        void Promise.resolve(loadSession(sid, false, false)).catch(() => { /* the streams own this */ });
+      }
+    }, STOPPED_RUN_RELOAD_MS);
+  }, [endRunTiming, loadSession, notifyPromptStage, onAgentEnd, settleUiStage]);
 
   const waitForPromptSettlement = useCallback(async (sid: string, runId?: number) => {
     await delay(PROMPT_SETTLE_INITIAL_DELAY_MS);
@@ -4944,9 +4997,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // opened an existing conversation. Requiring the ref alone is what made a Stop clicked
     // in the first seconds of a new session do nothing at all.
     const sid = sessionIdRef.current ?? session?.id ?? null;
-    // The press is acknowledged now: the disc reads Stopping from this press on. The run's
-    // own settle event clears it, not this POST - the server applies the Stop signal
-    // synchronously and answers immediately, and the run unwinds over the events stream.
+    // The press is acknowledged now: the disc reads Stopping from this press on. An
+    // accepted Stop settles this page's view of the run (settleStoppedRun) - the server
+    // applies the Stop signal synchronously and answers immediately, and a run that
+    // ignores the signal emits no settle frame to wait for. A refused Stop clears the
+    // acknowledgement and says so.
     stoppingRef.current = true;
     setStopping(true);
     const promptPreparation = promptPreparationAbortRef.current;
@@ -4978,8 +5033,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       return;
     }
-    await requestSessionStop(sid, promptClientRequestIdRef.current ?? undefined);
-  }, [isNew, newSessionCwd, requestSessionStop, session]);
+    const runId = promptRunIdRef.current;
+    const sessionGeneration = sessionGenerationRef.current;
+    const accepted = await requestSessionStop(sid, promptClientRequestIdRef.current ?? undefined);
+    // Accepted: the runtime holds the signal and the wrapper's forced teardown is armed,
+    // so the conversation is stopped as far as this page is concerned - settle the run's
+    // view at once. A run boundary crossed during the POST (a new run, a session switch)
+    // refuses the settle, and that run breathes honestly.
+    if (accepted) settleStoppedRun(runId, sessionGeneration);
+  }, [isNew, newSessionCwd, requestSessionStop, session, settleStoppedRun]);
 
   const { handleAbortRetry, handleSetAutomation } = useSessionAutomationActions<AgentStateResponse>({
     sessionIdRef, setAutomation, addNotice, resync: syncLiveModel,

@@ -30,6 +30,8 @@ function callback(name, env = {}) {
     pendingStopBeforeIdRef: { current: false },
     sendAgentCommand: async () => assert.fail("not used in this miniature"),
     requestSessionStop: async () => assert.fail("not stubbed"),
+    promptRunIdRef: { current: 1 }, sessionGenerationRef: { current: 0 },
+    settleStoppedRun: () => assert.fail("no settle expected on this path"),
     addNotice: () => {}, t: (key) => key,
     STOP_REQUEST_TIMEOUT_MS: 20000,
     isRequestTimeout: (error) => error?.code === "TIMEOUT",
@@ -89,18 +91,19 @@ test("a Stop with no session and no new-session birth clears the acknowledgement
   assert.deepEqual(states, [true, false]);
 });
 
-test("the accepted Stop keeps the stopping state; its failure clears it and says so", async () => {
+test("the accepted Stop answers true for the settle; its failure clears the stopping state and says so", async () => {
   const posts = [];
   const accepted = callback("requestSessionStop", {
-    // handleAbort has already stamped the acknowledgement; the accepted Stop leaves it to the run's settle event.
+    // handleAbort has already stamped the acknowledgement; the accepted Stop leaves it in place
+    // (settleStoppedRun, which handleAbort drives beside this answer, is what releases it).
     stoppingRef: { current: true },
     fetchWithDeadline: async (url, ms, init) => { posts.push({ url, ms, init }); return { ok: true, json: async () => ({}) }; },
   });
-  await accepted.run("session-a", "run-42");
+  assert.equal(await accepted.run("session-a", "run-42"), true);
   assert.match(posts[0].url, /\/api\/agent\/session-a$/);
   assert.deepEqual(JSON.parse(posts[0].init.body), { type: "abort", clientRunId: "run-42" });
   assert.equal(posts[0].init.priority, "high", "Stop is the one request that must not queue behind the streams");
-  assert.equal(accepted.env.stoppingRef.current, true, "accepted: the run's settle event is the confirmation, not this response");
+  assert.equal(accepted.env.stoppingRef.current, true, "accepted: the settle releases the acknowledgement, not this response alone");
 
   const notices = [];
   const states = [];
@@ -109,11 +112,80 @@ test("the accepted Stop keeps the stopping state; its failure clears it and says
     addNotice: (item) => notices.push(item),
     setStopping: (value) => states.push(value),
   });
-  await failed.run("session-a");
+  assert.equal(await failed.run("session-a"), false);
   assert.equal(failed.env.stoppingRef.current, false);
   assert.deepEqual(states, [false]);
   assert.equal(notices[0].type, "warning");
   assert.equal(notices[0].message, "chat.stopFailed");
+});
+
+test("the accepted Stop settles the page's view of the run at once", async () => {
+  const settled = [];
+  const { run } = callback("handleAbort", {
+    sessionIdRef: { current: "session-a" },
+    requestSessionStop: async () => true,
+    settleStoppedRun: (runId, sessionGeneration) => { settled.push([runId, sessionGeneration]); },
+  });
+  await run();
+  assert.deepEqual(settled, [[1, 0]], "the accepted Stop carries this run's boundary into the settle");
+});
+
+test("a refused Stop leaves the run live: no settle, the failure path owns the news", async () => {
+  const settled = [];
+  const { env, run } = callback("handleAbort", {
+    sessionIdRef: { current: "session-a" },
+    // The real requestSessionStop answers false and clears the acknowledgement itself.
+    requestSessionStop: async () => { env.stoppingRef.current = false; return false; },
+    settleStoppedRun: () => { settled.push("settled"); },
+  });
+  await run();
+  assert.deepEqual(settled, [], "the run is live: the disc must not go idle on a Stop that did not take");
+  assert.equal(env.stoppingRef.current, false);
+});
+
+test("settleStoppedRun ends the run as aborted and releases the disc", () => {
+  const calls = [];
+  const timers = [];
+  const { env, run } = callback("settleStoppedRun", {
+    sessionIdRef: { current: "session-a" },
+    promptRunIdRef: { current: 7 },
+    sessionGenerationRef: { current: 2 },
+    rpcPromptPendingRef: { current: true },
+    sdkAgentActiveRef: { current: true },
+    optimisticUserMessageKeyRef: { current: "key" },
+    optimisticPendingMessageRef: { current: {} },
+    setRunStall: () => {}, setServerToolCallIds: () => {}, setIsCompacting: () => {},
+    NO_TOOL_CALL_IDS: [],
+    settleUiStage: () => { calls.push("stage"); return true; },
+    notifyPromptStage: (runId, aborted) => { calls.push(["notify", runId, aborted]); return true; },
+    endRunTiming: (aborted) => ({ aborted }),
+    onAgentEnd: (info) => calls.push(["end", info.aborted]),
+    loadSession: async (sid, showLoading) => { calls.push(["load", sid, showLoading]); },
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return 1; },
+    STOPPED_RUN_RELOAD_MS: 1500,
+  });
+  run(7, 2);
+  assert.deepEqual(calls, ["stage", ["notify", 7, true]], "the end is told as aborted: no sound, no notice");
+  assert.equal(env.rpcPromptPendingRef.current, false);
+  assert.equal(env.sdkAgentActiveRef.current, false);
+  assert.equal(env.optimisticUserMessageKeyRef.current, null);
+  assert.equal(env.optimisticPendingMessageRef.current, null);
+
+  // A run boundary crossed between the press and the answer refuses the settle entirely.
+  env.promptRunIdRef.current = 8;
+  run(7, 2);
+  assert.deepEqual(calls, ["stage", ["notify", 7, true]], "the next run owns the disc; this settle is refused");
+  env.promptRunIdRef.current = 7;
+
+  // The committed-row reload rides the boundary guards too.
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].ms, 1500);
+  env.sessionGenerationRef.current = 3;
+  timers[0].fn();
+  assert.deepEqual(calls, ["stage", ["notify", 7, true]], "a page generation change refuses the reload");
+  env.sessionGenerationRef.current = 2;
+  timers[0].fn();
+  assert.deepEqual(calls.slice(2), [["load", "session-a", false]], "the aborted run's committed rows land on the guarded read");
 });
 
 test("ensureNewSession sends a recorded Stop the moment the id is minted", async () => {

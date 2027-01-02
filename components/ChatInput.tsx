@@ -125,7 +125,8 @@ interface Props {
   onAbort: () => void;
   /** Stop has been taken and the conversation is unwinding: the disc reads Stopping, the
    *  press acknowledged at once, and a repeat press adds nothing - the Stop is already on
-   *  its way to the run. (hooks/useAgentSession.ts clears it at the run's settle event.) */
+   *  its way to the run. (hooks/useAgentSession.ts clears it when the accepted Stop settles
+   *  the run's view, when the Stop request fails, and at a run's settle event.) */
   isStopping?: boolean;
   /** A subagent run of this conversation is live while the main session is idle (a
    *  background run, a queued one). The disc is Stop, not the send arrow: the run is
