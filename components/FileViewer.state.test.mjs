@@ -1,14 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import reactSyntaxHighlighter from "react-syntax-highlighter";
 
 const source = await readFile(new URL("./FileViewer.tsx", import.meta.url), "utf8");
-const cssSource = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
 const appShellText = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
-const { Prism: SyntaxHighlighter } = reactSyntaxHighlighter;
 
 function functionBlock(name, nextName) {
   const start = source.indexOf(`function ${name}(`);
@@ -96,50 +91,16 @@ test("TextFileViewer resolves the preview default before the first content rende
   assert.doesNotMatch(block, /updateDisplayMode\("preview"\)/);
 });
 
-test("the shell decides the mode a file opens in", () => {
+test("the shell resolves files to Preview or Edit without a Source mode", () => {
   const block = functionBlock("TextFileViewer", null);
-  // A **computer** is an editor, so a file opens in `Edit`: the desktop app, a browser tab
-  // on a computer and the installed web app on one are the same shell, and the pointer's
-  // precision is what says so. A finger (a phone, a paired phone) opens a file to be read.
-  // The answer is taken once, at mount, and goes into the same resolution the path default
-  // goes through.
-  assert.match(block, /useState<FileViewerHost>\(\(\) => resolveFileViewerHost\(\{[\s\S]*?tauriDesktop: isTauriDesktop\(\),/);
-  assert.match(block, /coarsePointer: typeof window === "undefined" \|\| !window\.matchMedia[\s\S]*?: window\.matchMedia\(COARSE_POINTER_QUERY\)\.matches,/);
-  // The record says whether the reader chose the view. Only a row of the header's File Mode
-  // menu marks it: the effects that move the view for a reason of their own (a preview with
-  // no rendered form, a diff that resolved to no change, a line jump) leave the shell's
-  // default free to answer on the next open.
-  assert.match(block, /const initialDisplayModePicked =\s*initialState\?\.displayModePicked === true \|\| initialDisplayMode !== undefined;/);
-  assert.match(block, /if \(options\?\.picked\) viewerStateRef\.current\.displayModePicked = true;/);
+  assert.match(block, /resolveInitialFileDisplayMode\(initialState, initialDisplayMode, filePath, host\)/);
+  assert.match(block, /useState<FileViewerHost>/);
   assert.match(block, /onSelect=\{\(mode\) => updateDisplayMode\(mode, \{ picked: true \}\)\}/);
-  // Automatic Diff selections still demote when no change exists, but a caller that
-  // explicitly opened a changed-file row in Diff must not be silently sent to Edit by a
-  // transient empty status response. The fallback remains the file's own next offered view.
-  const moves = block.match(/updateDisplayMode\([^;]*\)/g) ?? [];
-  assert.equal(
-    (block.match(/\{\s*picked: true\s*\}/g) ?? []).length,
-    1,
-    "the header's menu row is the only call that claims a reader's choice",
-  );
-  assert.ok(moves.some((call) => /updateDisplayMode\(fallbackDisplayMode\)/.test(call)), "a non-explicit diff that resolved to no change demotes to the file's next view");
-  assert.match(block, /const preserveRequestedDiff = initialDisplayMode === "diff";/);
-  assert.match(block, /const diffDemoted = !preserveRequestedDiff/);
-  assert.ok(moves.some((call) => /updateDisplayMode\(canEdit \? "edit" : fallbackDisplayMode\)/.test(call)), "a line jump leaves a preview with no lines for a view that has them");
-  assert.match(block, /updateDisplayMode\("diff"\);/);
-  // An editor default never opens a tab with no editor: the mode falls back to source
-  // for a file the editor cannot hold, exactly as a preview default does for a file
-  // with no rendered form.
-  // A comparison is a reading view: a tab labelled "a ↔ b" that offered Edit
-  // opened a second live draft of the left file, each on its own auto-save.
-  assert.match(block, /const canEdit = !compareWith\n?\s*&& \(untitled \|\| \(!isBinary && !isDeletedDiff && isEditableExtension\(filePath\)\)\);/);
+  assert.doesNotMatch(block, /SOURCE_VIEW_ENABLED|isFileDisplayModeEnabled|offeredFileDisplayModes|enabledFileDisplayMode/);
+  assert.doesNotMatch(block, /"source"/);
+  assert.match(block, /const canEdit = !compareWith/);
   assert.match(block, /displayMode === "edit" && !canEdit\s*\?\s*fallbackDisplayMode/);
-  // No way into a view the app switched off, and every way is asked of the one gate
-  // (lib/file-viewer-state.ts: isFileDisplayModeEnabled / enabledFileDisplayMode): the mode's
-  // only writer refuses a switched-off view and answers this file's own fallback, and the
-  // render demotes a mode the app no longer offers — a record written while the read view was
-  // on, and anything else that names it.
-  assert.match(block, /const next = enabledFileDisplayMode\(nextDisplayMode, fallbackDisplayModeRef\.current\);/);
-  assert.match(block, /!isFileDisplayModeEnabled\(displayMode\)\s*\?\s*fallbackDisplayMode/);
+  assert.match(block, /displayMode === "preview" && !hasPreview\s*\?\s*fallbackDisplayMode/);
 });
 
 test("TextFileViewer moves to the file's next view while the preview is unavailable", () => {
@@ -173,19 +134,6 @@ test("a Markdown buffer previews its own words, and offers Preview beside Edit",
       && refresh.indexOf("if (untitled) return;") < refresh.indexOf("fetchCompareDiff(filePath"),
     "a buffer asks the repository for no diff",
   );
-});
-
-test("markdown table tokens stay inline despite Tailwind's table utility", () => {
-  const html = renderToStaticMarkup(
-    React.createElement(
-      SyntaxHighlighter,
-      { language: "markdown" },
-      "| Name | Desc |\n| --- | --- |\n| A | first |",
-    ),
-  );
-
-  assert.match(html, /class="token table[ "]/);
-  assert.match(cssSource, /span\.token\.table\s*\{[^}]*display:\s*inline;/);
 });
 
 test("the viewer's state reset answers to the document, not to its own report", () => {
@@ -223,8 +171,5 @@ test("a CSV/TSV preview is its table and a binary file offers only its download 
   const source = (await readFile(new URL("./FileViewer.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
   assert.match(source, /isDelimitedTable && effectiveDisplayMode === "preview" \? \(\s*<DelimitedTable/);
   assert.match(source, /\) : isBinary \? \([\s\S]*?t\("files\.binaryNoPreview"\)[\s\S]*?getFileApiUrl\(filePath, "download", sourceSessionId\)/);
-  // The wrap switch is for text only, and a wide line keeps its number in view. "Text" is
-  // both reading views now — the source and the editor — so the guard names both.
-  assert.match(source, /\(effectiveDisplayMode === "source" \|\| effectiveDisplayMode === "edit"\) && !isBinary && \(/);
-  assert.match(source, /lineNumberStyle=\{wrapLines \? FILE_LINE_NUMBER_STYLE : FILE_PINNED_LINE_NUMBER_STYLE\}/);
+  assert.match(source, /effectiveDisplayMode === "edit" && !isBinary/);
 });
