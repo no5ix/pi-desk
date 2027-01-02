@@ -24,7 +24,7 @@ export interface ArtifactBlock {
   identifier: string;
   title: string;
   type: ArtifactType;
-  /** Language of the content, used for highlighting the source view. */
+  /** Language of the content, used for syntax highlighting. */
   lang: string;
   content: string;
   /** False while the message is still streaming the block's body. */
