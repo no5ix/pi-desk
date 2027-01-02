@@ -104,15 +104,14 @@ test("image navigation is serialized and uses an animated three-image track", ()
 });
 
 
-test("a continuous trackpad momentum tail cannot trigger a second page turn", () => {
-  assert.match(source, /WHEEL_GESTURE_END_MS = 500/);
-  assert.match(source, /WHEEL_RESTART_MIN_PX = 45/);
-  assert.match(source, /WHEEL_RESTART_FACTOR = 1\.5/);
-  assert.match(source, /const accelerated = magnitude >= WHEEL_RESTART_MIN_PX/);
-  assert.match(source, /const reversed = Math\.sign\(event\.deltaX\) !== Math\.sign\(wheel\.lastDeltaX\)/);
-  assert.match(source, /wheel\.locked/);
-  assert.match(source, /wheel\.lastEventAt/);
-  assert.match(source, /pendingWheelDirectionRef/);
-  assert.match(source, /pendingWheelDirectionRef\.current = direction/);
-  assert.doesNotMatch(source, /WHEEL_COOLDOWN_MS/);
+test("trackpad wheel gestures use momentum-aware gesture recognition instead of local timing heuristics", () => {
+  assert.match(source, /import WheelGestures, \{ type WheelEventState \} from "wheel-gestures"/);
+  assert.match(source, /WheelGestures\(\{[\s\S]*?preventWheelAction: "x"/);
+  assert.match(source, /wheelGestures\.observe\(dialog\)/);
+  assert.match(source, /wheelGestures\.on\("wheel", onWheelGesture\)/);
+  assert.match(source, /state\.isMomentum \|\| state\.isEnding/);
+  assert.match(source, /state\.isStart/);
+  assert.match(source, /state\.isEnding/);
+  assert.match(source, /pendingWheelDirectionsRef\.current\.push\(direction\)/);
+  assert.doesNotMatch(source, /WHEEL_GESTURE_END_MS|WHEEL_RESTART_MIN_PX|WHEEL_RESTART_FACTOR/);
 });

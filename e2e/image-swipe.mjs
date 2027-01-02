@@ -226,35 +226,40 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
     const y = Math.round(box.y + box.height / 2);
     await page.mouse.move(box.x + box.width / 2, y);
 
-    // One flick turns one page: the momentum that follows it belongs to the same
-    // gesture and is not a second page.
-    await page.mouse.wheel(120, 0);
-    await page.mouse.wheel(80, 0);
-    await page.mouse.wheel(60, 0);
-    // The momentum tail continues after the animation and must not become a second
-    // page turn, even though the next deliberate flick should be accepted promptly.
-    await page.waitForTimeout(120);
-    await page.mouse.wheel(35, 0);
-    await page.waitForTimeout(80);
-    await page.mouse.wheel(35, 0);
-    // The decaying momentum tail remains locked even after a short pause.
-    await page.waitForTimeout(140);
-    const flicked = await page.evaluate(read);
-    assert.equal(flicked.label, "2 / 3", `one flick turns one page even with a late momentum tail (${flicked.label})`);
+    // A trackpad-style gesture arrives as a stream of deltas. The recognizer
+    // consumes the decaying momentum as part of the same gesture and turns once.
+    await page.evaluate(async () => {
+      const dialog = document.querySelector(".image-preview-dialog");
+      for (const deltaX of [120, 85, 60, 42, 28, 18, 10]) {
+        dialog.dispatchEvent(new WheelEvent("wheel", { deltaX, bubbles: true, cancelable: true }));
+        await new Promise((resolve) => setTimeout(resolve, 18));
+      }
+    });
+    await page.waitForTimeout(300);
+    const firstGesture = await page.evaluate(read);
+    assert.equal(firstGesture.label, "2 / 3", `one momentum-bearing gesture turns exactly one page (${firstGesture.label})`);
 
-    // A fresh flick is recognized by its renewed acceleration, without waiting for
-    // the old momentum stream to remain completely silent for half a second.
-    await page.waitForTimeout(60);
+    // A fresh physical gesture can interrupt the old momentum stream. It must be
+    // recognized as a new gesture rather than being swallowed by a fixed cooldown.
+    await page.evaluate(async () => {
+      const dialog = document.querySelector(".image-preview-dialog");
+      for (const deltaX of [140, 95, 65, 42, 26, 14, 8]) {
+        dialog.dispatchEvent(new WheelEvent("wheel", { deltaX, bubbles: true, cancelable: true }));
+        await new Promise((resolve) => setTimeout(resolve, 18));
+      }
+    });
+    await page.waitForTimeout(300);
+    const secondGesture = await page.evaluate(read);
+    assert.equal(secondGesture.label, "3 / 3", `a second physical gesture turns the next page (${secondGesture.label})`);
+
+    // A third gesture wraps the ring; reverse direction travels it backwards.
+    await page.waitForTimeout(450);
     await page.mouse.wheel(120, 0);
-    await page.waitForTimeout(560);
-    const wrapped = await page.evaluate(read);
-    assert.equal(wrapped.label, "3 / 3", `a second flick turns the next page (${wrapped.label})`);
-    await page.mouse.wheel(120, 0);
-    await page.waitForTimeout(560);
+    await page.waitForTimeout(450);
     const ring = await page.evaluate(read);
     assert.equal(ring.label, "1 / 3", `past the last picture is the first (${ring.label})`);
     await page.mouse.wheel(-120, 0);
-    await page.waitForTimeout(560);
+    await page.waitForTimeout(450);
     const back = await page.evaluate(read);
     assert.equal(back.label, "3 / 3", `and the ring goes back the other way (${back.label})`);
 

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { isImeComposing } from "@/lib/ime";
+import WheelGestures, { type WheelEventState } from "wheel-gestures";
 
 interface ImagePreviewProps {
   src: string;
@@ -16,13 +17,8 @@ interface ImagePreviewProps {
  *  as "the user meant to turn the page". Below it, a press that ends where it began is
  *  a tap, and a tap on the image closes the overlay. */
 const SWIPE_MIN_PX = 40;
-/** A trackpad's momentum sends a stream of wheel events per gesture. Keep the gesture
- *  locked until that stream has been quiet briefly, so a later deliberate swipe works
- *  without allowing the momentum tail to turn another page. */
-const WHEEL_STEP_PX = 60;
-const WHEEL_GESTURE_END_MS = 500;
-const WHEEL_RESTART_MIN_PX = 45;
-const WHEEL_RESTART_FACTOR = 1.5;
+/** Minimum accumulated horizontal travel before a wheel gesture turns a page. */
+const WHEEL_STEP_PX = 40;
 
 interface GalleryItem {
   src: string;
@@ -42,8 +38,8 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
   const [gallery, setGallery] = useState<GalleryItem[]>([{ src, alt }]);
   const swipeRef = useRef<{ x: number; y: number; id: number; target: HTMLImageElement } | null>(null);
   const swipedRef = useRef(false);
-  const wheelRef = useRef({ acc: 0, lastEventAt: 0, lastDeltaX: 0, locked: false });
-  const pendingWheelDirectionRef = useRef<-1 | 1 | null>(null);
+  const wheelGestureRef = useRef({ fired: false });
+  const pendingWheelDirectionsRef = useRef<Array<-1 | 1>>([]);
   const [transitionDirection, setTransitionDirection] = useState<-1 | 0 | 1>(0);
   const isAnimatingRef = useRef(false);
   const transitionTimerRef = useRef<number | null>(null);
@@ -95,8 +91,8 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
     transitionTimerRef.current = null;
     isAnimatingRef.current = false;
     setTransitionDirection(0);
-    wheelRef.current = { acc: 0, lastEventAt: 0, lastDeltaX: 0, locked: false };
-    pendingWheelDirectionRef.current = null;
+    wheelGestureRef.current = { fired: false };
+    pendingWheelDirectionsRef.current = [];
     setGallery(collectGallery());
     setOpen(true);
   };
@@ -106,7 +102,7 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
     transitionTimerRef.current = null;
     isAnimatingRef.current = false;
     swipeRef.current = null;
-    pendingWheelDirectionRef.current = null;
+    pendingWheelDirectionsRef.current = [];
     setTransitionDirection(0);
     if (dialogRef.current?.open) dialogRef.current.close();
     setOpen(false);
@@ -143,67 +139,64 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
     if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
   }, []);
 
-  // A wheel gesture includes its momentum tail, even when events arrive after the
-  // image transition has finished. Momentum decays, while a fresh physical flick
-  // accelerates or reverses; use that shape as well as a quiet timeout to distinguish
-  // them, since trackpad event streams do not expose reliable gesture boundaries.
+  // wheel-gestures recognizes the physical gesture and its inertial phase. Turn
+  // once when momentum is first identified, or at the gesture's end when the input
+  // has no momentum (for example, a conventional mouse wheel).
+  const requestWheelStep = useCallback((direction: -1 | 1) => {
+    const pending = pendingWheelDirectionsRef.current;
+    if (isAnimatingRef.current || pending.length > 0) {
+      pending.push(direction);
+      return;
+    }
+    step(direction);
+  }, [step]);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open || count < 2) return;
     const dialog = dialogRef.current;
     if (!dialog) return;
-    const onWheel = (event: WheelEvent) => {
-      if (count < 2 || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
-      const now = Date.now();
-      const wheel = wheelRef.current;
 
-      if (wheel.locked) {
-        const quietFor = now - wheel.lastEventAt;
-        const magnitude = Math.abs(event.deltaX);
-        const previousMagnitude = Math.abs(wheel.lastDeltaX);
-        const reversed = Math.sign(event.deltaX) !== Math.sign(wheel.lastDeltaX)
-          && magnitude >= WHEEL_RESTART_MIN_PX;
-        const accelerated = magnitude >= WHEEL_RESTART_MIN_PX
-          && magnitude >= previousMagnitude * WHEEL_RESTART_FACTOR;
+    const wheelGestures = WheelGestures({
+      preventWheelAction: "x",
+      reverseSign: [false, false, false],
+    });
+    const onWheelGesture = (state: WheelEventState) => {
+      if (state.isStart) wheelGestureRef.current = { fired: false };
+      const gesture = wheelGestureRef.current;
+      const [movementX, movementY] = state.axisMovement;
 
-        // Momentum normally decays. A clear acceleration or direction reversal
-        // identifies a fresh physical swipe even if WebKit keeps the wheel stream
-        // alive longer than the quiet timeout.
-        if (quietFor < WHEEL_GESTURE_END_MS && !reversed && !accelerated) {
-          wheel.lastEventAt = now;
-          wheel.lastDeltaX = event.deltaX;
-          return;
-        }
-        wheel.acc = 0;
-        wheel.locked = false;
-      } else if (now - wheel.lastEventAt >= WHEEL_GESTURE_END_MS) {
-        wheel.acc = 0;
+      if (
+        !gesture.fired
+        && Math.abs(movementX) >= WHEEL_STEP_PX
+        && Math.abs(movementX) > Math.abs(movementY)
+        && (state.isMomentum || state.isEnding)
+      ) {
+        gesture.fired = true;
+        requestWheelStep(movementX > 0 ? 1 : -1);
       }
-      wheel.lastEventAt = now;
-      wheel.lastDeltaX = event.deltaX;
 
-      wheel.acc += event.deltaX;
-      if (Math.abs(wheel.acc) < WHEEL_STEP_PX) return;
-      const direction: -1 | 1 = wheel.acc > 0 ? 1 : -1;
-      wheel.acc = 0;
-      wheel.locked = true;
-
-      // A deliberate second flick can begin before the previous 240ms slide ends.
-      // Preserve that one turn and run it as soon as the current animation settles.
-      if (isAnimatingRef.current) {
-        pendingWheelDirectionRef.current = direction;
-        return;
-      }
-      step(direction);
+      if (state.isEnding) wheelGestureRef.current = { fired: false };
     };
-    dialog.addEventListener("wheel", onWheel, { passive: true });
-    return () => dialog.removeEventListener("wheel", onWheel);
-  }, [open, count, step]);
 
+    const unobserve = wheelGestures.observe(dialog);
+    const offWheel = wheelGestures.on("wheel", onWheelGesture);
+    return () => {
+      unobserve();
+      offWheel();
+      wheelGestures.disconnect();
+    };
+  }, [open, count, requestWheelStep]);
+
+  // Keep distinct, recognized gestures in order if the user flicks again while the
+  // previous image is still animating. Animation timing never decides whether the
+  // gesture itself was valid.
   useEffect(() => {
-    if (!open || transitionDirection !== 0 || isAnimatingRef.current || pendingWheelDirectionRef.current === null) return;
-    const direction = pendingWheelDirectionRef.current;
-    pendingWheelDirectionRef.current = null;
-    const timer = window.setTimeout(() => step(direction), 0);
+    if (!open || transitionDirection !== 0 || isAnimatingRef.current || pendingWheelDirectionsRef.current.length === 0) return;
+    const timer = window.setTimeout(() => {
+      if (!open || isAnimatingRef.current) return;
+      const direction = pendingWheelDirectionsRef.current.shift();
+      if (direction) step(direction);
+    }, 0);
     return () => window.clearTimeout(timer);
   }, [open, transitionDirection, step]);
 
