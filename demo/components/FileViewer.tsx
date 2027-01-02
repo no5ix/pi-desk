@@ -1163,10 +1163,8 @@ function TextFileViewer({
   const htmlHasScripts = isHtml && /<script\b/i.test(viewerContent);
   const htmlPreviewUrl = getFileApiUrl(filePath, "serve", sourceSessionId, { v: htmlPreviewRevision });
   const hasPreview = !data?.truncated && (isHtml || isMarkdown);
-  // Only the first chunk of a large file is loaded, so preview is unavailable
-  // until the rest arrives; a preview default remains on the non-interactive fallback instead of
-  // rendering a partial document. The mode returns to preview once the whole
-  // file is loaded, and the switch keeps showing the fallback meanwhile.
+  // Rich HTML/Markdown preview waits for a complete read. Until then, Preview
+  // shows the read-only code view; large buffers defer tokenization until near the viewport.
   const effectiveDisplayMode = isDeletedDiff
     ? "diff"
     : displayMode === "preview" && !hasPreview
@@ -1442,7 +1440,7 @@ function TextFileViewer({
             </ReactMarkdown>
           </div>
         ) : (
-          <CodeBlock code={viewerContent} lang={language} />
+          <CodeBlock code={viewerContent} lang={language} deferHighlight={viewerContent.length >= 32_000} />
         )}
       </div>
     </div>
