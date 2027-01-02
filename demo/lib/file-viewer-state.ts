@@ -8,7 +8,7 @@ export interface FileViewerState {
   scrollLeft: number;
 }
 
-export function defaultFileDisplayModeForPath(filePath?: string): FileViewerDisplayMode {
+export function defaultFileDisplayModeForPath(_filePath?: string): FileViewerDisplayMode {
   return "preview";
 }
 
