@@ -3,6 +3,7 @@ export type FileViewerDisplayMode = "preview" | "diff";
 
 export interface FileViewerState {
   displayMode: FileViewerDisplayMode;
+  wrapLines?: boolean;
   scrollTop: number;
   scrollLeft: number;
 }
