@@ -83,7 +83,7 @@ function cacheList(search: string, data: ArtifactListResponse, json: string) {
 /**
  * The Artifacts page: every artifact from every conversation, searchable, with
  * a preview that does not depend on the conversation being open. Scripted
- * content shows its source until the user picks Preview, like other history.
+ * content stays inert until the reader explicitly asks to preview it.
  */
 export function ArtifactsView({ runningCount, onOpenInConversation, onContinueInNewChat }: Props) {
   const { t, locale } = useI18n();
