@@ -2,7 +2,7 @@
 
 // Fork-owned: the file header's **one** view control (2026-12, by request).
 //
-// The header used to close with a strip of four glyph tabs — Source, Preview, Diff, Edit —
+// The header used to close with a strip of four glyph tabs — Preview, Diff, Edit —
 // and a narrow panel paid for them by losing the controls in front of the strip. The four
 // are now one button at the row's rightmost spot: the current view's **glyph**, a small caret
 // beside it, and the list of the views this file has in a menu under the button. Choosing a
@@ -53,7 +53,7 @@ function CaretDownIcon() {
 export interface FileViewModeOption {
   /** The view the row picks, and the glyph it draws — one key, because the views are the glyphs. */
   mode: FileViewModeGlyph;
-  /** The row's words: `Source`, `Preview`, `Diff`, `Edit`. */
+  /** The row's words: `Preview`, `Diff`, `Edit`. */
   label: string;
   /** The row's tooltip, when the words are not the whole news (the diff names what is compared). */
   title?: string;
