@@ -1323,3 +1323,15 @@ test("the stream follow never scrolls the pinned prompt row", () => {
   const released = source.match(/setPromptAnchorActive\(false\);\s*\n\s*promptAnchorActiveRef\.current = false;/g) ?? [];
   assert.equal(released.length, 2, "the user scroll and the run end both clear the ref with the state");
 });
+
+test("resize-driven tail synchronization uses actual geometry and respects viewport owners", () => {
+  const syncSource = source.slice(
+    source.indexOf("const syncScrollToTail = useCallback"),
+    source.indexOf("// ── Render-phase session-switch bookkeeping ──"),
+  );
+  assert.match(syncSource, /!isNearBottomRef\.current/);
+  assert.match(syncSource, /promptAnchorActiveRef\.current/);
+  assert.match(syncSource, /pendingScrollToUserRef\.current/);
+  assert.match(syncSource, /Math\.max\(0, container\.scrollHeight - container\.clientHeight\)/);
+  assert.match(syncSource, /previousScrollTopRef\.current = container\.scrollTop/);
+});
