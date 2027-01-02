@@ -36,6 +36,8 @@ export const PREVIEW_PUPIL = { cx: 12, cy: 12, r: 3 } as const;
  * *centres its svg box* (`.file-viewer-mode-switch > .file-viewer-mode-button > svg`),
  *  so an off-centre drawing inside the box is a mark off-centre in the button. */
 export const DIFF_ROWS = ["M8 6h8", "M8 14h8", "M12 10v8"];
+/** Artifact source text, separate from the file viewer modes. */
+export const SOURCE_CHEVRONS = ["m16 18 6-6-6", "m8 6-6 6 6 6"];
 /** The pencil. */
 export const EDIT_PENCIL = ["M12 20h9", "M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"];
 /** The disk: write the buffer to the file. */
@@ -46,6 +48,7 @@ export const SAVE_DISK = [
 ];
 
 export type FileViewModeGlyph = "preview" | "diff" | "edit";
+type GlyphMode = FileViewModeGlyph | "source";
 
 interface GlyphProps {
   /** Pixel box. The header's mode button and its other controls share 14px; a caller
@@ -56,7 +59,7 @@ interface GlyphProps {
   style?: CSSProperties;
 }
 
-function Glyph({ size = 14, strokeWidth = 1.75, className, style, mode }: GlyphProps & { mode: FileViewModeGlyph }) {
+function Glyph({ size = 14, strokeWidth = 1.75, className, style, mode }: GlyphProps & { mode: GlyphMode }) {
   return (
     <svg
       width={size}
@@ -77,14 +80,15 @@ function Glyph({ size = 14, strokeWidth = 1.75, className, style, mode }: GlyphP
           <circle cx={PREVIEW_PUPIL.cx} cy={PREVIEW_PUPIL.cy} r={PREVIEW_PUPIL.r} />
         </>
       )}
-      {mode === "diff" && DIFF_ROWS.map((d) => <path key={d} d={d} />)}
+      {mode === "source" && SOURCE_CHEVRONS.map((d) => <path key={d} d={d} />)}
+      {mode === "diff" && DIFF_ROWS.map((d) => <path key={d} d={d} />)
       {mode === "edit" && EDIT_PENCIL.map((d) => <path key={d} d={d} />)}
     </svg>
   );
 }
 
 /** The glyph of one display mode, for the tab that picks it. */
-export function FileViewModeIcon({ mode, ...props }: GlyphProps & { mode: FileViewModeGlyph }) {
+export function FileViewModeIcon({ mode, ...props }: GlyphProps & { mode: GlyphMode }) {
   return <Glyph mode={mode} {...props} />;
 }
 
