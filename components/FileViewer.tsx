@@ -1506,11 +1506,8 @@ function TextFileViewer({
    * never chose.
    */
   const updateDisplayMode = useCallback((nextDisplayMode: DisplayMode, options?: { picked?: boolean }) => {
-    // The gate, at the one writer of the mode: a view the app has switched off never
-    // becomes the tab's view, whoever asked — a menu row, a demote, a line jump, a caller's
-    // open hint, a record restored from the panel's storage. The file's own fallback answers,
-    // and it is asked of the same gate, so a writer can never land a tab in a view the app
-    // does not show.
+    // The mode union contains only supported views. The menu and internal transitions
+    // therefore write from the same constrained set.
     const next = nextDisplayMode;
     viewerStateRef.current.displayMode = next;
     if (options?.picked) viewerStateRef.current.displayModePicked = true;
@@ -2862,7 +2859,7 @@ function TextFileViewer({
   /**
    * The diff has answered "no change" — the predicate the demote effect writes into state,
    * asked here too so the render and the effect give the same view in the same frame. A
-   * tab whose diff disappeared must never fall through to the another renderer while
+   * tab whose diff disappeared must never fall through to another renderer while
    * it waits for the effect.
    */
   // A changed-file row explicitly asks for Diff. Keep that requested view even if
