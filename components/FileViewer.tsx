@@ -3088,7 +3088,7 @@ function TextFileViewer({
    */
   const dataLoaded = data !== null;
   useEffect(() => {
-    if (!revealLine || revealLine < 1 || loading || !dataLoaded || draft !== null || !filePath) return;
+    if (!revealLine || revealLine < 1 || loading || !dataLoaded || !canEdit || draft !== null || !filePath) return;
     const initialData = dataRef.current;
     if (!initialData) return;
     let loadedLineCount = initialData.content.split("\n").length;
@@ -3120,7 +3120,7 @@ function TextFileViewer({
       cancelled = true;
       if (revealChunkRequestRef.current === requestKey) revealChunkRequestRef.current = null;
     };
-  }, [revealLine, revealToken, loading, dataLoaded, draft, filePath, fetchContent]);
+  }, [revealLine, revealToken, loading, dataLoaded, canEdit, draft, filePath, fetchContent]);
 
   // Preview has no line rows. When a search result asks for a line,
   // move editable files to Monaco, which owns the line reveal and caret placement.
