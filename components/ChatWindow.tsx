@@ -2278,7 +2278,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         painted: follow.height,
         deferred: deferredShrink,
         window: scrollWindow(),
-        allowTailShrink: tailFollowAttachedRef.current,
+        allowTailShrink: tailFollowAttachedRef.current && !promptAnchorActive && !scrollAnchorRef.current,
       });
       if (plan.kind === "defer") {
         // A detached reader can still sit inside the browser's clamp window. Hold the shrink so
@@ -2320,7 +2320,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         painted: follow.height,
         deferred: -1,
         window: scrollWindow(),
-        allowTailShrink: tailFollowAttachedRef.current,
+        allowTailShrink: tailFollowAttachedRef.current && !promptAnchorActive && !scrollAnchorRef.current,
       });
       if (plan.kind === "defer") {
         deferredShrink = plan.pending;
@@ -2357,15 +2357,23 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   // layout. The hook rechecks the authoritative follow/anchor state before writing scrollTop.
   useLayoutEffect(() => {
     const content = messageContentRef.current;
-    if (isEmptyNew || loading || pendingScrollRestore || !content) return;
-    // ResizeObserver runs after layout and before paint. Correct synchronously here so the
-    // browser never paints a newly enlarged transcript with the previous tail position.
+    const container = scrollContainerRef.current;
+    if (isEmptyNew || loading || pendingScrollRestore || !content || !container) return;
+    // ResizeObserver runs after layout and before paint. A local message anchor (content
+    // expansion or a history prepend) owns the viewport until it expires; otherwise reconcile
+    // the actual tail geometry. The hook rechecks live-follow and prompt-anchor state.
     const observer = typeof ResizeObserver === "undefined"
       ? null
-      : new ResizeObserver(() => syncScrollToTail());
+      : new ResizeObserver(() => {
+          if (scrollAnchorRef.current) {
+            applyScrollAnchor(container);
+            return;
+          }
+          syncScrollToTail();
+        });
     observer?.observe(content);
     return () => observer?.disconnect();
-  }, [isEmptyNew, loading, pendingScrollRestore, session?.id, syncScrollToTail]);
+  }, [isEmptyNew, loading, pendingScrollRestore, session?.id, applyScrollAnchor, syncScrollToTail]);
 
   // Two composers, and each owns its own draft. The conversation's card stays in the dock at
   // the bottom of the panel and keeps composing new messages; "Edit from here" opens a second
