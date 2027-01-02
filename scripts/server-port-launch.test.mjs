@@ -241,6 +241,7 @@ test("npm run dev:lan and start:lan take the requested port, and start keeps the
   assert.equal(devArgv[0], "dev");
   assert.equal(portFlags(devArgv), 1, JSON.stringify(devArgv));
   assert.equal(devArgv[devArgv.indexOf("-p") + 1], "30169", JSON.stringify(devArgv));
+  assert.equal(devArgv.includes("--no-runtime"), false, "LAN-only flags are not forwarded to Next");
 
   const start = spawnSync(process.execPath, ["scripts/lan-server.mjs", "start", "-p", "30170", "--no-runtime"], {
     cwd: dir, encoding: "utf8", timeout: 30_000, env,
@@ -249,6 +250,7 @@ test("npm run dev:lan and start:lan take the requested port, and start keeps the
   const startArgv = nextArgv(start);
   assert.ok(startArgv, `lan start printed no NEXT_ARGV: ${start.stdout}${start.stderr}`);
   assert.equal(startArgv[startArgv.indexOf("-p") + 1], "30170", JSON.stringify(startArgv));
+  assert.equal(startArgv.includes("--no-runtime"), false, "LAN-only flags are not forwarded to Next");
   assert.ok(startArgv.includes("--keepAliveTimeout"), `lan start drops the keep-alive window: ${JSON.stringify(startArgv)}`);
 });
 
