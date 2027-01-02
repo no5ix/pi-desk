@@ -528,28 +528,33 @@ export function SendLaterPendingCard({
    * "Edit": the words, pictures and attached files go back to the composer with the moment armed
    * above the card, and the task goes away with them. The move happens first: a prompt whose task
    * was deleted before the box took it has no home at all.
+   *
+   * The row folds on the click's own frame — the steering tray's "Recall to input" is the
+   * reference, whose rows close the frame the queue clears. Waiting for the DELETE to answer
+   * before retiring the row (the old shape) leaves the card sitting disabled for a whole round
+   * trip — a phone over the relay, seconds — and only then starts the 220 ms fold on a curve the
+   * gesture has long left behind: the reported lag of the pencil. `removeScheduledTask` bumps
+   * the store's read generation, so no list read in flight mid-fold resurrects the card.
    */
-  async function edit() {
+  function edit() {
     if (!onEdit || sendInFlightRef.current || mutationLocked) return;
-    setBusyAction("edit", true);
     setError(null);
     if (!onEdit(task)) {
-      setBusyAction("edit", false);
       setError(t("chat.sendLaterPendingEditFailed"));
       return;
     }
-    try {
-      await scheduledApi.remove(task.id);
-      // The prompt has been restored to the composer; retire its scheduled copy immediately.
-      removeScheduledTask(task.id);
-      void refreshScheduledTasks();
-    } catch (caught) {
-      // The words are already in the composer, so name what is still scheduled: the prompt would
-      // go twice, and the reader must hear that before they press Send.
-      setError(t("chat.sendLaterPendingEditCancelFailed", { error: errorMessage(caught) }));
-    } finally {
-      setBusyAction("edit", false);
-    }
+    // The prompt is already home in the composer; retire its scheduled copy here, on this frame,
+    // and let the DELETE land in the background.
+    removeScheduledTask(task.id);
+    scheduledApi.remove(task.id).then(
+      () => void refreshScheduledTasks(),
+      () => {
+        // The server kept the task, so the row must come back. A prompt living both in the
+        // composer and on the schedule would go twice, and the returned dashed row — the only
+        // surface that names a schedule — is the notice the reader needs before they press Send.
+        void refreshScheduledTasks();
+      },
+    );
   }
 
   /**

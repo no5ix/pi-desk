@@ -15135,8 +15135,10 @@ html.native-desktop :is(
  * tray's band. The card and the pill keep their plain edges — a scheduled send is the
  * composer's normal job, not a mode the box has to announce, and the dashed card read as
  * an unfinished draft. The pill and the row's round actions (the clear ×, send-now, edit) are
- * solid plates on the app's own selected/hover surfaces, and the × carries the danger tint, so
- * the controls read as controls in both themes. The `+` page picks the moment. */
+ * solid plates on the app's own selected/hover surfaces — the resting pill is the steering
+ * panel's `--bg-hover` plate and its hover the selected one, the same two-state ink as
+ * "Recall to input", so the bands above the card read as one set of controls — and the × carries
+ * the danger tint, so the controls read as controls in both themes. The `+` page picks the moment. */
 .composer-send-later-row {
   /* The row's one height: the pill capsule and the round actions beside it are the same box.
    * A fixed height, not the content's: an 11px-glyph button next to a 12px-caption pill used to
@@ -15157,7 +15159,7 @@ html.native-desktop :is(
   padding: 4px 10px;
   border: none;
   border-radius: 999px;
-  background: var(--bg-selected);
+  background: var(--bg-hover);
   color: var(--text-muted);
   font-size: var(--fs-caption);
   font-family: var(--font-mono);
@@ -15165,7 +15167,7 @@ html.native-desktop :is(
   transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
 }
 .composer-send-later-pill:hover {
-  background: color-mix(in srgb, var(--text) 14%, var(--bg-selected));
+  background: var(--bg-selected);
   color: var(--text);
 }
 /* The armed moment went past while the prompt was being written. The pill takes the ink the
@@ -15428,6 +15430,15 @@ html.native-desktop :is(
   font-size: var(--fs-title);
   line-height: 1.55;
   word-break: break-word;
+}
+/* The closing ghost of the dock row is a clip, not a document. The prepare row's grid track
+   animates this box's height every frame, and a bounded scroller re-resolves its scrollable area
+   in each of those frames — the measured cost that made the row's fold from the pencil lag. The
+   track clips the words by itself, so for the length of the fold the bubble is a plain block,
+   exactly the surface the queue tray's rows are on theirs. */
+.composer-prepare-row.is-closing .send-later-pending-bubble {
+  max-height: none;
+  overflow: hidden;
 }
 /* Long prompts stay in a bounded scroller: the overlay cannot grow over the transcript, while
    wheel/touch gestures over the prompt scroll it directly. The band's margins still pass through
