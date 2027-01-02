@@ -15,6 +15,7 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createServer as createHttpServer } from "node:http";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -209,22 +210,21 @@ test("dev:lan serves the requested port on 0.0.0.0 and leaves 30141/30142 listen
 test("dev:lan shuts down a previously running gateway owned by the same checkout", async (t) => {
   const dir = await makeCheckout();
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const gateway = new Server();
-  await new Promise((resolve, reject) => { gateway.once("error", reject); gateway.listen(30143, "127.0.0.1", resolve); });
-  gateway.on("connection", (socket) => {
-    let requestText = "";
-    socket.on("data", (chunk) => {
-      requestText += String(chunk);
-      if (!requestText.includes("\r\n\r\n")) return;
-      const isStatus = requestText.startsWith("GET /__gateway/status");
-      const isShutdown = requestText.startsWith("POST /__gateway/shutdown");
-      const token = requestText.match(/x-pi-gateway-shutdown-token: ([^\r\n]+)/i)?.[1];
-      const allowed = isStatus || (isShutdown && token === "lan-integration-token");
-      const body = isStatus ? JSON.stringify({ gateway: "running", cwd: dir }) : JSON.stringify({ stopping: allowed && isShutdown });
-      socket.end("HTTP/1.1 " + (allowed ? "200 OK" : "403 Forbidden") + "\r\nContent-Type: application/json\r\nContent-Length: " + Buffer.byteLength(body) + "\r\nConnection: close\r\n\r\n" + body);
-      if (isShutdown && token === "lan-integration-token") gateway.close();
-    });
+  const gateway = createHttpServer((request, response) => {
+    const isStatus = request.method === "GET" && request.url === "/__gateway/status";
+    const isShutdown = request.method === "POST" && request.url === "/__gateway/shutdown";
+    const token = request.headers["x-pi-gateway-shutdown-token"];
+    const allowed = isStatus || (isShutdown && token === "lan-integration-token");
+    const body = isStatus
+      ? JSON.stringify({ gateway: "running", cwd: dir })
+      : JSON.stringify({ stopping: allowed && isShutdown });
+    response.writeHead(allowed ? 200 : 403, { "content-type": "application/json", "content-length": Buffer.byteLength(body), connection: "close" });
+    response.end(body);
+    if (isShutdown && token === "lan-integration-token") {
+      response.once("finish", () => gateway.close());
+    }
   });
+  await new Promise((resolve, reject) => { gateway.once("error", reject); gateway.listen(30143, "127.0.0.1", resolve); });
   t.after(async () => { if (gateway.listening) await new Promise((resolve) => gateway.close(resolve)); });
   const env = { ...process.env, PI_WEB_ALLOW_UNAUTHENTICATED: "1", PI_WEB_GATEWAY_PORT: "30143", PI_WEB_GATEWAY_NEXT_PORT: "30144", PI_WEB_GATEWAY_SHUTDOWN_TOKEN: "lan-integration-token", PI_TEST_NEXT_LISTEN: "1", PI_WEB_NEXT_LOG: path.join(dir, "next-server.log") };
   const child = spawn(process.execPath, ["scripts/lan-server.mjs", "dev", "--port", "30168", "--no-runtime"], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
