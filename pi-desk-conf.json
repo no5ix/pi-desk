@@ -121,6 +121,9 @@
           },
           {
             "value": "--experimental-strip-types"
+          },
+          {
+            "value": "next start"
           }
         ]
       }
@@ -171,7 +174,24 @@
             "enabled": false
           }
         }
-      }
+      },
+      "taskPatterns": [
+        {
+          "value": "npm test"
+        },
+        {
+          "value": "npm run build"
+        },
+        {
+          "value": "npm run test:e2e"
+        },
+        {
+          "value": "npm run ci:safe"
+        },
+        {
+          "value": "npm run check:deps"
+        }
+      ]
     },
     "path:/users/lynx/documents/github/auto-toc": {
       "mcp": {
