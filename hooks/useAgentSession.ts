@@ -4602,7 +4602,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // submitted draft only now that task creation has succeeded.
       if (!session && isNew && targetSessionId
         && sessionIdRef.current === targetSessionId
-        && sessionPropIdRef.current === null
         && source === "dock") {
         for (const key of new Set([sendDraftKey, targetSessionId])) {
           if (!key) continue;
