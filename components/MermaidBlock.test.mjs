@@ -26,29 +26,31 @@ function renderMermaid(props) {
   );
 }
 
-test("MermaidBlock renders source by default", () => {
+test("ordinary Mermaid fences remain code without a view toggle", () => {
   const html = renderMermaid({ code: mermaidSrc });
 
-  assert.match(html, />Preview</);
   assert.match(html, /Alice/);
+  assert.doesNotMatch(html, />Source</);
+  assert.doesNotMatch(html, />Preview</);
   assert.doesNotMatch(html, /mermaid-block-loading/);
 });
 
-test("MermaidBlock can render preview by default", () => {
+test("Markdown preview renders Mermaid diagrams without a Source toggle", () => {
   const html = renderMermaid({ code: mermaidSrc, defaultPreview: true });
 
-  assert.match(html, />Source</);
   assert.match(html, /mermaid-block-loading/);
   assert.doesNotMatch(html, /Alice/);
+  assert.doesNotMatch(html, />Source</);
+  assert.doesNotMatch(html, />Preview</);
 });
 
-test("MermaidBlock with isStreaming falls back to source view", () => {
+test("streaming Mermaid fences stay code until streaming ends", () => {
   const html = renderMermaid({ code: mermaidSrc, isStreaming: true, defaultPreview: true });
 
-  assert.match(html, /disabled/);
-  assert.match(html, />Preview</);
   assert.match(html, /Alice/);
   assert.match(html, /-&gt;&gt;/);
+  assert.doesNotMatch(html, />Source</);
+  assert.doesNotMatch(html, />Preview</);
 });
 
 test("MermaidBlock renders empty graph without error", () => {
@@ -234,10 +236,4 @@ test("a diagram renders for the band around the reader, and the band is what sto
     "the box the reader scrolls past is the box that is observed");
 });
 
-test("the band never speaks for the reader's own Source toggle", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const source = await readFile(new URL("./MermaidBlock.tsx", import.meta.url), "utf8");
-  // The band decides whether a preview is drawn. What the reader's toggle shows is the
-  // reader's, and a diagram is never unavailable — it is redrawn on the way back.
-  assert.match(source, /if \(!previewVisible\) \{[\s\S]{0,260}return <CodeBlock/);
-});
+
