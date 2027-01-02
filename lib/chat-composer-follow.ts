@@ -262,9 +262,10 @@ export type ComposerSpacerPlan =
 
 /** The one decision the spacer effect makes per band change: paint now, or hold.
  *
- *  `deferred` is the pending target from a held shrink (`-1` for none); a band that keeps
- *  collapsing during a hold takes the smallest height it has reported, so a mid-hold frame cannot
- *  reopen space the band has already given up. */
+ *  A tail-attached reader may shrink immediately and follow the browser's new maximum. Detached
+ *  readers retain the clamp-protection rule. `deferred` is the pending target from a held shrink
+ *  (`-1` for none); a band that keeps collapsing during a hold takes the smallest height it has
+ *  reported, so a mid-hold frame cannot reopen space the band has already given up. */
 export function planComposerSpacer(args: {
   /** The spacer height the band's live height asks for, clearance included. */
   height: number;
