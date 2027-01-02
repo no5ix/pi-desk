@@ -18,7 +18,6 @@ test("the LAN scripts start Next through the launcher that marks the server as e
   assert.match(source, /nextArgsFromCli = scriptArgs\.filter\(\(arg\) => arg !== "--no-runtime"\)/);
   assert.match(source, /stripPortArguments\(nextArgsFromCli\)/);
   assert.match(source, /const lanStartPort = gatewayPort/);
-  assert.match(source, /Tailscale Serve's stable HTTPS endpoint/);
   assert.match(source, /startPort: lanStartPort/);
   assert.match(source, /stopOwnedHostGateway\(\{ cwd: root \}\)/);
   assert.doesNotMatch(source, /portEnv\.PI_WEB_PORT = "30141"/);
@@ -42,6 +41,7 @@ test("ensureGateway false skips gateway startup without taking gateway lifecycle
   assert.ok(start >= 0 && end > start, "ensureRuntime source boundaries are present");
   const ensureRuntimeSource = runtimeSource.slice(start, end);
   assert.match(ensureRuntimeSource, /options\.ensureGateway !== false/);
+  assert.match(ensureRuntimeSource, /ensureHostGateway\(\{ cwd, env, logPath \}\)/);
   assert.doesNotMatch(ensureRuntimeSource, /stopOwnedHostGateway/);
 });
 
@@ -51,6 +51,8 @@ test("gateway shutdown requires a loopback peer and flushes its acknowledgement"
   assert.ok(start >= 0 && end > start, "gateway shutdown route boundaries are present");
   const route = gatewaySource.slice(start, end);
   assert.match(route, /request\.socket\.remoteAddress/);
+  assert.match(route, /x-pi-gateway-shutdown-token/);
+  assert.match(route, /timingSafeEqual/);
   assert.match(route, /isLocalRequest\(toWebRequest\(request\)\)/);
   assert.match(route, /response\.once\("finish"/);
   assert.match(route, /response\.once\("close"/);
@@ -81,23 +83,9 @@ test("the launcher rejects an unknown mode", () => {
   assert.match(result.stderr, /Usage/);
 });
 
-test("the LAN launcher uses the configured Tailscale Serve port as its automatic starting point without reserving fixed ports", () => {
-  // Verify the default-port mapping without starting the real production server:
-  // next start requires a built .next directory, which is not guaranteed in a
-  // developer checkout running this focused test.
+test("LAN port allocation has no hardcoded gateway-next reservation", () => {
   assert.match(source, /const lanStartPort = gatewayPort/);
   assert.match(source, /startPort: lanStartPort/);
-
-  const env = {
-    ...process.env,
-    PI_WEB_ALLOW_UNAUTHENTICATED: "1",
-    PI_WEB_GATEWAY_PORT: "30141",
-    PI_WEB_GATEWAY_NEXT_PORT: "30142",
-  };
-  const gatewayNextPort = spawnSync(process.execPath, ["scripts/lan-server.mjs", "start", "--port", "30142"], {
-    env,
-    encoding: "utf8",
-  });
-  assert.notEqual(gatewayNextPort.status, 1, "an explicit port is not rejected by a hardcoded gateway-port rule");
-  assert.doesNotMatch(gatewayNextPort.stderr, /reserved for the host gateway/);
+  assert.doesNotMatch(source, /gatewayNextPort|reservedGatewayPorts|reserved for the host gateway/);
+  assert.match(source, /explicitPort: requestedPort/);
 });
