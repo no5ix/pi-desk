@@ -21,7 +21,7 @@ import { extractTurnWrittenFiles, SESSION_WRITTEN_FILES_PANEL_ENABLED, type Writ
 import { TurnWrittenFiles } from "./TurnWrittenFiles";
 import { buildQuotedSelection } from "@/lib/quoted-selection";
 import { MessageView } from "./MessageView";
-import { SendLaterCreatingCard, SendLaterPendingCard } from "./ComposerSendLater";
+import { SendLaterCreatingCard, SendLaterDock, SendLaterPendingCard } from "./ComposerSendLater";
 import { refreshScheduledTasks, useScheduledTasks } from "@/hooks/useScheduledTasks";
 import { pendingSendLaterTasks, readSendLaterDockIds, sendLaterDeliveredTaskIds, sendLaterMomentMs } from "@/lib/send-later";
 import type { ScheduledTaskView } from "@/lib/scheduled-tasks/types";
@@ -3639,25 +3639,32 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
             measures, so a row joining or leaving it moves no transcript pixel, and the card
             stays put until the task is processed: delivered into this conversation, cancelled
             here, or cancelled on the Scheduled page. The fold is the composer tray's own curve
-            (components/ComposerPrepareRow.tsx), the same one the outbox row opens on. */}
+            (components/ComposerPrepareRow.tsx), the same one the outbox row opens on. A row that
+            leaves while others stay keeps its closing ghost in its own slot
+            (components/ComposerSendLater.tsx `SendLaterDock`): the pencil and the × fold THAT
+            row, and the rows it shares the band with slide on the curve instead of jumping. */}
         <ComposerPrepareRow open={pendingSendLater.length > 0 || sendLaterOptimistic !== null} className="chat-send-later-prepare">
           <div className="chat-send-later-dock" data-e2e-opt={sendLaterOptimistic ? sendLaterOptimistic.key.slice(-4) : "null"} data-e2e-pend={String(pendingSendLater.length)}>
             {sendLaterOptimistic && (
-              <div
-                key={sendLaterOptimistic.key}
-                className="chat-send-later-dock-row"
-                data-send-later-optimistic={sendLaterOptimistic.key}
-              >
-                <SendLaterCreatingCard
-                  prompt={sendLaterOptimistic.prompt}
-                  images={sendLaterOptimistic.images}
-                  atMs={sendLaterOptimistic.atMs}
-                  locale={locale}
-                />
+              // The same clip the task rows ride: one spacing rule for every row of the dock,
+              // and the meeting with the card that follows folds away with it.
+              <div key={sendLaterOptimistic.key} className="chat-send-later-dock-row-clip">
+                <div
+                  className="chat-send-later-dock-row"
+                  data-send-later-optimistic={sendLaterOptimistic.key}
+                >
+                  <SendLaterCreatingCard
+                    prompt={sendLaterOptimistic.prompt}
+                    images={sendLaterOptimistic.images}
+                    atMs={sendLaterOptimistic.atMs}
+                    locale={locale}
+                  />
+                </div>
               </div>
             )}
-            {pendingSendLater.map((task) => (
-              <div key={task.id} className="chat-send-later-dock-row">
+            <SendLaterDock
+              tasks={pendingSendLater}
+              renderTask={(task) => (
                 <SendLaterPendingCard
                   task={task}
                   locale={locale}
@@ -3669,8 +3676,8 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
                   // route: its prompt arrives there, not here.
                   onSendNow={task.targetSessionId && task.targetSessionId !== session?.id ? undefined : handleSendNowTask}
                 />
-              </div>
-            ))}
+              )}
+            />
           </div>
         </ComposerPrepareRow>
         {/* The composer's dock: the conversation's own card, at the bottom of the panel. It is

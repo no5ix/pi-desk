@@ -14,7 +14,7 @@
  * composer is about to ask for, and it is a control — pressing it comes back here.
  */
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { refreshScheduledTasks, removeScheduledTask, upsertScheduledTask } from "@/hooks/useScheduledTasks";
 import { takeEscape } from "@/hooks/useKeyboardShortcuts";
@@ -809,5 +809,109 @@ export function SendLaterCreatingCard({ prompt, images, atMs, locale }: {
         {prompt ? <span className="send-later-pending-text">{prompt}</span> : null}
       </div>
     </div>
+  );
+}
+
+/**
+ * The dock's waiting rows, each on its own close: a row that leaves the list keeps its
+ * closing ghost mounted **in the slot it held**, for the length of the fold.
+ *
+ * The report: with several `Send Later` prompts waiting, only the bottom row closed
+ * properly. Clicking the pencil or the × on a row above it made that row vanish in one
+ * frame and shoved every row below it up the screen — the other rows moved for a click
+ * they never made. React unmounts a task's row the frame its id leaves `pendingSendLater`,
+ * and a grid track with no content has no height to animate (`1fr` of an empty box is
+ * zero), so the row's space collapsed in one frame. `seenRef` remembers the element each
+ * row rendered (a ReactElement snapshot — the same trick as `components/ComposerPrepareRow.tsx`)
+ * and `leaving` keeps a removed row mounted in its old slot: the clip's track travels
+ * 1fr → 0fr (app/native-theme.css `chat-send-later-dock-row-clip`), the pill, the bubble
+ * and the meeting with the neighbour fold together, and the rows above and below slide to
+ * their places on the same curve. The click's row is the only row that changes.
+ */
+const SEND_LATER_ROW_LEAVE_MS = 240;
+
+export function SendLaterDock({ tasks, renderTask }: {
+  tasks: ScheduledTaskView[];
+  /** Renders one row's card. Called during render, and the element is remembered for the
+   *  row's close: the ghost carries the words the row showed when it left, frozen. */
+  renderTask: (task: ScheduledTaskView) => ReactNode;
+}) {
+  const seenRef = useRef(new Map<string, ReactNode>());
+  const prevTasksRef = useRef<ScheduledTaskView[]>([]);
+  const [leaving, setLeaving] = useState<{ id: string; index: number }[]>([]);
+  const leaveTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  const rows: { key: string; closing: boolean; node: ReactNode; index: number }[] =
+    tasks.map((task, index) => {
+      const node = renderTask(task);
+      seenRef.current.set(task.id, node);
+      return { key: task.id, closing: false, node, index };
+    });
+  for (const ghost of [...leaving].sort((a, b) => a.index - b.index)) {
+    const node = seenRef.current.get(ghost.id);
+    if (!node) continue;
+    // The ghost lands in the slot it held when it left. A ghost appended at the tail would
+    // shove the rows below the leaving one up in one frame — the jump this component exists
+    // to remove; spliced into place, those rows close the gap on the fold's own curve.
+    rows.splice(Math.min(ghost.index, rows.length), 0, {
+      key: `leaving-${ghost.id}`, closing: true, node, index: ghost.index,
+    });
+  }
+
+  useLayoutEffect(() => {
+    const prev = prevTasksRef.current;
+    prevTasksRef.current = tasks;
+    const present = new Set(tasks.map((task) => task.id));
+    const gone = prev.filter((task) => !present.has(task.id));
+    const timers = leaveTimersRef.current;
+    setLeaving((current) => {
+      // An id that came back (a refresh that restored a task whose DELETE lost a race) is
+      // open again: its ghost and its unmount timer go away.
+      const kept = current.filter((ghost) => present.has(ghost.id));
+      for (const ghost of current) {
+        if (present.has(ghost.id)) continue;
+        const timer = timers.get(ghost.id);
+        if (timer) {
+          clearTimeout(timer);
+          timers.delete(ghost.id);
+        }
+        seenRef.current.delete(ghost.id);
+      }
+      const added = gone
+        .filter((task) => !kept.some((ghost) => ghost.id === task.id))
+        .map((task) => ({ id: task.id, index: prev.findIndex((row) => row.id === task.id) }));
+      for (const ghost of added) {
+        // A timer, not `animationend`: under `prefers-reduced-motion: reduce` the CSS
+        // switches the fold off, so an event-driven unmount would never arrive.
+        timers.set(ghost.id, setTimeout(() => {
+          timers.delete(ghost.id);
+          seenRef.current.delete(ghost.id);
+          setLeaving((now) => now.filter((row) => row.id !== ghost.id));
+        }, SEND_LATER_ROW_LEAVE_MS));
+      }
+      if (added.length === 0 && kept.length === current.length) return current;
+      return [...kept, ...added];
+    });
+  }, [tasks]);
+
+  useEffect(() => () => {
+    for (const timer of leaveTimersRef.current.values()) clearTimeout(timer);
+    leaveTimersRef.current.clear();
+  }, []);
+
+  return (
+    <>
+      {rows.map((row) => (
+        <div
+          key={row.key}
+          className={`chat-send-later-dock-row-clip${row.closing ? " is-closing" : ""}`}
+          aria-hidden={row.closing || undefined}
+        >
+          <div className="chat-send-later-dock-row">
+            {row.node}
+          </div>
+        </div>
+      ))}
+    </>
   );
 }

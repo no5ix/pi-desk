@@ -15514,7 +15514,6 @@ html.native-desktop :is(
   padding: 0 var(--composer-band-inline-padding, 16px) 6px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
   min-width: 0;
   pointer-events: none;
 }
@@ -15529,6 +15528,59 @@ html.native-desktop :is(
   display: flex;
   justify-content: flex-end;
   min-width: 0;
+}
+/* The meeting of two waiting rows. The spacing lives between the clips, so a closing row's
+   margin leaves with it: a container `gap` would keep a 6px seam open for the length of
+   the fold, the row that never quite finishes closing. (The outbox tray carries the same
+   rule, `composer-outbox-row-clip`.) */
+.chat-send-later-dock-row-clip + .chat-send-later-dock-row-clip { margin-top: 6px; }
+/* Every row of the dock — a live task, the optimistic Creating row, a closing ghost — rides
+ * its own grid track that travels 0fr <-> 1fr, the outbox tray's per-row rule: with several
+ * prompts waiting, the pencil and the × fold ONE row in its own slot and the neighbours
+ * slide on the curve, never a one-frame vanish that shoves the rows below up the screen
+ * (components/ComposerSendLater.tsx `SendLaterDock` keeps the ghost mounted in its slot). */
+.chat-send-later-dock-row-clip {
+  --dur-send-later-row: 200ms;
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+}
+.chat-send-later-dock-row-clip > .chat-send-later-dock-row {
+  min-height: 0;
+  overflow: hidden;
+}
+.chat-send-later-dock-row-clip.is-closing {
+  animation: chat-send-later-row-close var(--dur-send-later-row) var(--ease-fold) forwards;
+  /* A closing ghost is not a control: its send-now, pencil and × belong to a task the
+     server already deleted. */
+  pointer-events: none;
+}
+/* The ghost never fades IN: its animation is the track's close, and an entrance on the
+   row inside a closing track is the ghost wobbling as it folds. */
+.chat-send-later-dock-row-clip.is-closing .send-later-pending-row {
+  animation: none;
+}
+/* For the length of the fold the bubble is a plain block, exactly as under the tray's own
+   close (`composer-prepare-row.is-closing`): a bounded scroller re-resolves its scrollable
+   area every frame of the track's travel — the measured lag of the pencil's fold. */
+.chat-send-later-dock-row-clip.is-closing .send-later-pending-bubble {
+  max-height: none;
+  overflow: hidden;
+}
+@keyframes chat-send-later-row-close {
+  from {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-send-later-dock-row-clip.is-closing {
+    animation: none;
+  }
 }
 
 .send-later-pending-row > button,
