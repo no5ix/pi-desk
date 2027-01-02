@@ -52,9 +52,14 @@ function Fixture() {
       if (disposed) return;
       syncChatTailToBottom(container, attachedRef.current);
     };
-    const composerObserver = new ResizeObserver(entries => {
-      const height = entries[entries.length - 1]?.contentRect.height ?? composer.getBoundingClientRect().height;
+    const composerObserver = new ResizeObserver(() => {
+      // contentRect excludes the composer's padding and border. The spacer must
+      // reserve the same border-box height that actually covers the transcript.
+      const height = composer.getBoundingClientRect().height;
       spacer.style.height = `${Math.ceil(height + 28)}px`;
+      // The spacer write changes transcript geometry after this observer's
+      // measurement. Reconcile on the next frame, once that layout has landed.
+      requestAnimationFrame(syncTail);
     });
     const contentObserver = new ResizeObserver(syncTail);
     const onScroll = () => {
