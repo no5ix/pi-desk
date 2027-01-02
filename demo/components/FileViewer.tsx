@@ -1445,9 +1445,7 @@ function TextFileViewer({
             </ReactMarkdown>
           </div>
         ) : (
-          <div className="file-viewer-binary">
-            <span>{t("files.binaryNoPreview")}</span>
-          </div>
+          <CodeBlock code={viewerContent} lang={language} />
         )}
       </div>
     </div>
