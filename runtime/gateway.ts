@@ -489,6 +489,7 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
     response.end(JSON.stringify(code ? { error: message, code } : { error: message }));
   };
 
+  let closeGateway: () => Promise<void>;
   const server = createServer((request, response) => {
     if (!authorized(request)) {
       sendError(response, 403, "Remote access is not authorized");
@@ -500,6 +501,7 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
         response.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
         response.end(JSON.stringify({
           gateway: "running",
+          cwd: packageRoot,
           runtime: options.runtimeStatus(),
           next: nextAvailable
             ? (nextOwned ? "running" : "running (not started by this gateway)")
@@ -516,6 +518,19 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
           },
         }));
       });
+      return;
+    }
+
+    if (request.method === "POST" && request.url?.split("?")[0] === "/__gateway/shutdown") {
+      // Shutdown is intentionally local-only. The regular gateway auth check also admits
+      // configured remote clients, but a LAN client must never be able to take the gateway down.
+      if (!isLocalRequest(toWebRequest(request))) {
+        sendError(response, 403, "Gateway shutdown is available only from this machine");
+        return;
+      }
+      response.writeHead(202, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      response.end(JSON.stringify({ stopping: true }));
+      void closeGateway().catch((error) => log("gateway shutdown failed: " + (error instanceof Error ? error.message : String(error)), "ERROR"));
       return;
     }
 
@@ -695,6 +710,17 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
     });
   });
 
+  closeGateway = async () => {
+    if (closed) return;
+    closed = true;
+    if (idleTick) clearInterval(idleTick);
+    idleTick = null;
+    clearIdleTimer();
+    await stopNext();
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((resolveResult) => server.close(() => resolveResult()));
+  };
+
   await new Promise<void>((resolveResult, reject) => {
     server.once("error", reject);
     server.listen(listenPort, listenHost, () => {
@@ -722,15 +748,6 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
 
   return {
     port,
-    close: async () => {
-      if (closed) return;
-      closed = true;
-      if (idleTick) clearInterval(idleTick);
-      idleTick = null;
-      clearIdleTimer();
-      await stopNext();
-      for (const socket of sockets) socket.destroy();
-      await new Promise<void>((resolveResult) => server.close(() => resolveResult()));
-    },
+    close: closeGateway,
   };
 }
