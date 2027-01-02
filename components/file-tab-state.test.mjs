@@ -89,7 +89,7 @@ test("every explicit diff activation resets the mode and increments the revision
   });
 
   const returnedTabs = saveFileViewerState(first, tabA.id, 1, tabA.viewerState);
-  const second = openFileTab(returnedToSource, { ...openA, modeHint: "diff" });
+  const second = openFileTab(returnedTabs, { ...openA, modeHint: "diff" });
   assert.equal(second[0].viewerRevision, 2);
   assert.equal(second[0].viewerState.displayMode, "diff");
 });
