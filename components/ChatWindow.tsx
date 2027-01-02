@@ -2200,11 +2200,9 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     const follow = createComposerSpacerFollow({ reducedMotion: !prefersComposerSpacerMotion() });
     let frame: number | null = null;
     let measuredOnce = false;
-    // A band height below the one now painted, kept out of the curve until the scrollport can take
-    // it. Shrinking the spacer shortens the document, and a `scrollTop` past the shorter document's
-    // maximum is clamped by the browser — that clamp is the content sliding down, the reversal half
-    // of the jump. The room is only ever released by the reader's own scroll, which moves the view
-    // by their hand and cannot be a surprise.
+    // A band height below the one now painted. Detached readers hold a shrink until the shorter
+    // document can take it without clamping their reading position; a reader attached to the tail
+    // lets it land and the transcript ResizeObserver follows the new maximum before paint.
     let deferredShrink = -1;
     const nowMs = () => (typeof performance === "undefined" ? Date.now() : performance.now());
     // Where the viewport stands, read once per band change and never inside the frame loop: a
@@ -2283,16 +2281,9 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         allowTailShrink: tailFollowAttachedRef.current,
       });
       if (plan.kind === "defer") {
-        // The viewport sits at or near the bottom, where a shorter document clamps the view: at
-        // the tail by the band's WHOLE shrink — every line sliding down is the report "expand the
-        // Task Progress panel at the bottom, then collapse it, and the conversation content moves
-        // down" — and a slice of it in between, with nothing to account for the rest. Hold: the
-        // spacer keeps the height it paints, the reader's text keeps its pixels, and the space the
-        // band gave up sits below the viewport. The reader's own scroll up is the good release
-        // (their hand moves the view, and the plan re-decides against the window they moved to);
-        // the timer is the bounded backstop, and while the viewport is still inside the clamp
-        // window its re-plan defers again — a shrink that would slide the transcript never lands
-        // on its own.
+        // A detached reader can still sit inside the browser's clamp window. Hold the shrink so
+        // their reading position stays fixed; their own scroll re-plans it, and the timer is only
+        // the bounded backstop. Tail-attached readers bypass this hold and follow the new maximum.
         deferredShrink = plan.pending;
         clearReleaseTimer();
         releaseTimer = setTimeout(releaseDeferredShrink, CHAT_COMPOSER_SHRINK_RELEASE_MS);
