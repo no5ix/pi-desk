@@ -506,6 +506,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   const {
     loading, error, messages, activeToolResults, entryIds, historyCursor, hasEarlierMessages, historyAfterCursor, hasLaterMessages, loadNewerMessages, streamingStore,
     syncScrollToTail,
+    tailFollowAttachedRef,
     agentRunning, stopping, bashRunning, pendingBash, modelNames, modelList, modelError, modelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
     retryInfo, contextUsage, forkingEntryId, summarizationRetry, automation, handleSetAutomation,
     isCompacting, compactError, compactNotice, compactResult, displayModel: displayModelValue, modelSwitching, sessionStats,
@@ -2279,6 +2280,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         painted: follow.height,
         deferred: deferredShrink,
         window: scrollWindow(),
+        allowTailShrink: tailFollowAttachedRef.current,
       });
       if (plan.kind === "defer") {
         // The viewport sits at or near the bottom, where a shorter document clamps the view: at
@@ -2327,6 +2329,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         painted: follow.height,
         deferred: -1,
         window: scrollWindow(),
+        allowTailShrink: tailFollowAttachedRef.current,
       });
       if (plan.kind === "defer") {
         deferredShrink = plan.pending;
