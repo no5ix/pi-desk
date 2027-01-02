@@ -1,7 +1,7 @@
 import type { DocumentPersistence } from "./editor/document-persistence.ts";
 import type { PersistedEditorGroup } from "./editor-groups.ts";
 import { compareTabId } from "./file-compare-ui.ts";
-import { isFileDisplayModeEnabled, type FileViewerDisplayMode } from "./file-viewer-state.ts";
+import { isFileViewerDisplayMode, type FileViewerDisplayMode } from "./file-viewer-state.ts";
 
 /**
  * The right panel's own memory.
@@ -250,11 +250,9 @@ function readFileTabs(value: unknown): PersistedPanelFileTab[] {
       compareWith,
     };
     const mode = record.initialDisplayMode ?? record.displayMode;
-    // The gate reaches the stored record too: a view the app switched off is not a view a
-    // tab restored from storage can bring back. Such a tab records no view of its own, so
-    // the shell's default answers when it opens — exactly as for a record with no mode.
-    if ((mode === "source" || mode === "preview" || mode === "diff" || mode === "edit")
-      && isFileDisplayModeEnabled(mode)) {
+    // Older persisted records may still name the removed "source" mode.
+    // Restore only modes the current viewer supports.
+    if (isFileViewerDisplayMode(mode)) {
       tab.displayMode = mode;
       // A record that names the view the file was **opened** in carries a caller's request,
       // which is a choice. A record that only reports the mode the viewer was showing may
