@@ -702,10 +702,21 @@ export async function stopOwnedHostGateway({ cwd, env = process.env }) {
       try { process.kill(pid, "SIGTERM"); }
       catch (error) { if (error?.code !== "ESRCH") throw error; }
     } else {
-      const result = await requestGateway(port, "POST", "/__gateway/shutdown", 5000, {
-        "x-pi-gateway-shutdown-token": token,
-      });
-      if (result?.stopping !== true) throw new Error("the owned gateway did not confirm its authenticated shutdown");
+      let result = null;
+      try {
+        result = await requestGateway(port, "POST", "/__gateway/shutdown", 5000, {
+          "x-pi-gateway-shutdown-token": token,
+        });
+      } catch {
+        // A listener that hangs up mid-shutdown is dying - closing the socket before the
+        // acknowledgement is how a wedged close looks from the outside. The release loop
+        // below is the arbiter; a thrown request must not kill the launcher that is
+        // trying to take over the port.
+      }
+      if (result?.stopping !== true) {
+        // Not confirmed. The release loop decides: a gateway that exits anyway is stopped,
+        // one that keeps the port falls through to the escalation below.
+      }
     }
   }
 
@@ -715,7 +726,29 @@ export async function stopOwnedHostGateway({ cwd, env = process.env }) {
     if (!await gatewayPortOpen(port)) return { stopped: true, port };
     await sleep(100);
   }
-  throw new Error("the owned gateway did not release 127.0.0.1:" + String(port) + " within 20000ms");
+
+  // The port is still held 20s after an authenticated shutdown of the gateway that proved
+  // this checkout's cwd: a gateway wedged in its own close (a stop that never returned,
+  // proxy sockets that never drain). Throwing here killed `npm run dev:lan` outright on
+  // the default port - the launcher must answer, not die. Escalate against the proven
+  // identity only: the exact `bin/gateway.mjs` entry with this checkout's cwd (same proof
+  // the legacy path signs). Anything the proof does not name is left untouched, and the
+  // caller moves to the next free port.
+  const wedgedPid = legacyGatewayPid(port, cwd);
+  if (!wedgedPid) return { stopped: false, port, wedged: true };
+  for (const [signal, windowMs] of [["SIGTERM", 5_000], ["SIGKILL", 5_000]]) {
+    try {
+      process.kill(wedgedPid, signal);
+    } catch (error) {
+      if (error?.code !== "ESRCH") throw error;
+    }
+    const escalateDeadline = Date.now() + windowMs;
+    while (Date.now() < escalateDeadline) {
+      if (!await gatewayPortOpen(port)) return { stopped: true, port, escalated: true };
+      await sleep(100);
+    }
+  }
+  return { stopped: false, port, wedged: true, pid: wedgedPid };
 }
 
 /**

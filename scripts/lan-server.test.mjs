@@ -31,7 +31,10 @@ test("LAN Next child uses the same owned process-group lifecycle as the normal d
   assert.ok(source.includes("spawnOwnedChildProcess"), "LAN launcher uses owned process-group spawning");
   assert.ok(source.includes("getNextNodeArgs"), "LAN launcher uses the shared Next Node arguments");
   assert.ok(source.includes("spawnOwnedChildProcess(process.execPath, getNextNodeArgs(nextBin,"));
-  assert.ok(source.includes("wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext })"));
+  assert.ok(
+    source.includes("wireChildProcessLifecycle(startNext(), process, undefined, console.error, {\n  restart: startNext,\n  killSignal: mode === \"dev\" ? \"SIGKILL\" : undefined,\n})"),
+    "the LAN launcher relays stop as a group SIGKILL in dev mode (no loader-pool SIGINT storm) and keeps the graceful ladder for `next start`",
+  );
   assert.ok(devServerSource.includes("spawnOwnedChildProcess("));
   assert.ok(devServerSource.includes("getNextNodeArgs(nextBin, nextArgs)"));
 });

@@ -179,12 +179,28 @@ async function listenHttpSentinel(port, body) {
   return server;
 }
 
+/** Bind-and-release probe: is this fixed port free for the launcher under test? */
+async function probeFree(port) {
+  const probe = new Server();
+  const free = await new Promise((resolve) => {
+    probe.once("error", () => resolve(false));
+    // The LAN launcher binds 0.0.0.0, so a holder on any local address is a collision.
+    probe.listen(port, "0.0.0.0", () => resolve(true));
+  });
+  if (free) await new Promise((resolve) => probe.close(resolve));
+  return free;
+}
+
 async function stopChild(child) {
   if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
   if (child.exitCode === null && child.signalCode === null) await new Promise((resolve) => child.once("exit", resolve));
 }
 
 test("dev:lan serves the requested port on 0.0.0.0 and leaves 30141/30142 listeners untouched", async (t) => {
+  if (!(await probeFree(30168))) {
+    t.skip("port 30168 is held by another process on this machine");
+    return;
+  }
   const dir = await makeCheckout();
   t.after(() => rm(dir, { recursive: true, force: true }));
   let first, second;
@@ -208,6 +224,10 @@ test("dev:lan serves the requested port on 0.0.0.0 and leaves 30141/30142 listen
 });
 
 test("dev:lan shuts down a previously running gateway owned by the same checkout", async (t) => {
+  if (!(await probeFree(30168))) {
+    t.skip("port 30168 is held by another process on this machine");
+    return;
+  }
   const dir = await makeCheckout();
   t.after(() => rm(dir, { recursive: true, force: true }));
   const gateway = createHttpServer((request, response) => {
@@ -359,6 +379,10 @@ test("npm run dev:lan and start:lan take the requested port, and start keeps the
 });
 
 test("LAN mode defaults to the gateway port so the existing Tailscale Serve mapping keeps working", async (t) => {
+  if (!(await probeFree(30141))) {
+    t.skip("port 30141 is held by another process on this machine");
+    return;
+  }
   const dir = await makeCheckout();
   t.after(() => rm(dir, { recursive: true, force: true }));
   const env = {

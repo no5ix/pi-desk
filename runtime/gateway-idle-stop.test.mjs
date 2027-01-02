@@ -26,8 +26,18 @@ import { join } from "node:path";
 import { connect, createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { stopOwnedHostGateway } from "../bin/runtime.mjs";
+import { prodShapedLauncher } from "./gateway-owned-tree.fixture.mjs";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
 
 /** A launcher shaped like `scripts/start-server.mjs`: takes `--port`, listens, signs its own death. */
 const STUB_LAUNCHER = `
@@ -104,12 +114,12 @@ function client(port) {
  * `PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS`) and `PI_PROBE_RUNNING`, which is the runtime's
  * "a run is in progress" answer the idle rule refuses to stop in front of.
  */
-async function withGateway(env, run) {
+async function withGateway(env, run, launcherSource = STUB_LAUNCHER) {
   const dir = mkdtempSync(join(tmpdir(), "pi-gateway-idle-"));
   // The gateway names the launcher by path: `scripts/<dev-server|start-server>.mjs` under its cwd.
   const scriptsDir = join(dir, "scripts");
   mkdirSync(scriptsDir, { recursive: true });
-  writeFileSync(join(scriptsDir, "dev-server.mjs"), STUB_LAUNCHER, "utf8");
+  writeFileSync(join(scriptsDir, "dev-server.mjs"), launcherSource, "utf8");
   const nextPort = await reserveNextPort();
   const scriptPath = join(dir, "gateway-child.mjs");
   writeFileSync(scriptPath, GATEWAY_CHILD(dir, nextPort), "utf8");
@@ -361,4 +371,49 @@ test("a local shutdown request closes the gateway and its owned Next.js without 
     assert.equal(await portOpen(gw.port), false, "the gateway releases its listener");
     assert.equal(await gw.portOpen(), false, "the gateway closes its owned Next.js child");
   });
+});
+
+test("the launcher-shaped gateway stop ends the whole tree, fast, with no polite signal reaching the loader pool", async () => {
+  // `npm run dev:lan` on the default port runs `stopOwnedHostGateway` before it binds 30141 -
+  // the gateway's Next.js is the Tailscale Serve entry server, so on this port a page compile
+  // is very often in flight when the stop lands. Measured before the fix: the polite stop
+  // reached the running dev server, its loader-pool teardown SIGINT-ed the workers (the
+  // "crashed while evaluating loaders ... signal: 2 (SIGINT)" wall), and the launcher's
+  // `process.exit()` hung on the parent-death watch's pending read, so this call burned the
+  // gateway's full 10s SIGKILL ladder. Under the fix the tree dies as one group kill: no
+  // signal handler runs anywhere below the launcher, and the call returns in milliseconds.
+  await withGateway({ PI_WEB_GATEWAY_IDLE_TIMEOUT_MS: "600000", PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS: "600000" }, async (gw) => {
+    assert.match(await gw.request(), /stub-next/, "the gateway started its owned dev tree and proxied the request");
+    const pidsLine = gw.lines.find((entry) => entry.startsWith("PIDS "));
+    assert.ok(pidsLine, "the launcher reported its process ids");
+    const pids = JSON.parse(pidsLine.slice(5));
+    const ready = gw.lines.find((entry) => entry.startsWith("STUB_NEXT_READY "));
+    const loaderPid = Number(ready.split("loader=")[1]);
+    assert.ok(pids.server && loaderPid, "the dev server and its loader subprocess are running");
+
+    const t0 = Date.now();
+    const result = await stopOwnedHostGateway({
+      cwd: gw.dir,
+      env: { ...process.env, PI_WEB_GATEWAY_PORT: String(gw.port), PI_WEB_GATEWAY_SHUTDOWN_TOKEN: "test-gateway-shutdown-token" },
+    });
+    const elapsed = Date.now() - t0;
+    assert.equal(result.stopped, true, "the shutdown is acknowledged");
+    assert.ok(elapsed < 5_000, "the stop returns in " + elapsed + "ms: the launcher's exit is not hung, so the 10s SIGKILL ladder never runs");
+
+    const portDeadline = Date.now() + 5_000;
+    while (Date.now() < portDeadline && (await portOpen(gw.port))) await sleep(25);
+    assert.equal(await portOpen(gw.port), false, "the gateway releases its listener - the LAN server can take the default port");
+    assert.equal(await gw.portOpen(), false, "the gateway's Next port is free too");
+
+    const deadDeadline = Date.now() + 5_000;
+    while (Date.now() < deadDeadline && (isAlive(pids.launcher) || isAlive(pids.server) || isAlive(loaderPid))) await sleep(25);
+    assert.ok(!isAlive(pids.launcher), "the launcher is gone");
+    assert.ok(!isAlive(pids.server), "the dev server is gone");
+    assert.ok(!isAlive(loaderPid), "the loader subprocess is gone with the group");
+
+    assert.doesNotMatch(gw.output(), /STUB_NEXT_SIGTERM|STUB_NEXT_SIGINT|LOADER_SIGTERM|LOADER_SIGINT/,
+      "no polite signal reached the dev server or its loader subprocesses - no teardown storm to print");
+    assert.match(gw.output(), /Next\.js exited/,
+      "the gateway saw the launcher exit and stopped its own ladder (not the 10s backstop)");
+  }, prodShapedLauncher(repoRoot));
 });

@@ -46,6 +46,21 @@ function stdinIsPipeOrSocket(stdinFd = 0) {
  * launcher's piped stdin reaches EOF (or errors). Returns a stop function; a
  * launcher that was not started by a gateway, or whose stdin is not a pipe,
  * gets a no-op.
+ *
+ * The watch must not outlive the process that armed it, and it must not block
+ * that process from leaving: `process.exit()` runs the event loop to completion
+ * before `_exit`, and this watch's read of the owner's stdin is a request that
+ * never completes while the owner (the gateway) is alive. The measured shape:
+ * a gateway-owned launcher that takes the stop signal, cleans up, prints its
+ * exit log - and then sits in state `S` forever, exit handler run, `_exit`
+ * never reached, the parent's `exit` event never delivered, because the
+ * pending `fs.read(0)` keeps the exit-time loop drain spinning. Everything
+ * above it inherits the stall: the gateway's `stopNext` never sees the
+ * launcher's `exit`, falls through its grace, and `npm run dev:lan` /
+ * `npm run ns:stop` waits the full 10s SIGKILL ladder for a process that
+ * already decided to die. So the watch closes its fd on the process's own
+ * `exit` (and on stop): the drain's only pending request completes
+ * immediately and `_exit` runs.
  */
 function startParentDeathWatch({ onDeath, env = process.env, stdinFd = 0 } = {}) {
   if (!isGatewayOwned(env)) return () => {};
@@ -65,10 +80,20 @@ function startParentDeathWatch({ onDeath, env = process.env, stdinFd = 0 } = {})
       read();
     });
   };
-  read();
-  return () => {
+  const stop = () => {
+    if (stopped) return;
     stopped = true;
+    // Completes the pending read (EBADF) so an in-flight `process.exit()` loop
+    // drain is not left spinning on it forever.
+    try {
+      fs.closeSync(stdinFd);
+    } catch {
+      // already closed
+    }
   };
+  read();
+  process.on("exit", stop);
+  return stop;
 }
 
 module.exports = { GATEWAY_OWNED_ENV, isGatewayOwned, startParentDeathWatch, stdinIsPipeOrSocket };

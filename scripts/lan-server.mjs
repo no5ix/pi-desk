@@ -66,6 +66,7 @@ try {
   if (gateway.stopped) console.log(`[pi-web] stopped this checkout's host gateway on port ${String(gateway.port)} for direct LAN serving`);
   else if (gateway.unidentified) fail(`found a legacy gateway on port ${String(gateway.port)} but could not prove its ownership; refusing to start another web server`);
   else if (gateway.foreign) console.warn(`[pi-web] left port ${String(gateway.port)} untouched because its listener did not identify itself as this checkout's gateway`);
+  else if (gateway.wedged) console.warn(`[pi-web] this checkout's gateway on port ${String(gateway.port)} did not release it within 20s of its acknowledged shutdown${gateway.pid ? ` (pid ${String(gateway.pid)} escalated)` : ""}; starting on the next free port`);
 } catch (error) {
   fail(`could not stop this checkout's host gateway safely: ${error instanceof Error ? error.message : String(error)}`);
 }
@@ -152,5 +153,15 @@ function startNext() {
 }
 armDevServerRecordCleanup(root);
 // A server that asks to restart gets a new process on the same port, up to the
-// restart budget (bin/process-lifecycle.js).
-wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext });
+// restart budget (bin/process-lifecycle.js). In dev mode the stop signal is
+// relayed as a group SIGKILL, not SIGTERM/SIGINT: a `next dev` torn down
+// gracefully SIGINT-s its Turbopack loader pool workers mid-compile, which is
+// the "Node.js subprocess crashed while evaluating loaders … signal: 2
+// (SIGINT) … reading packet length" report, and the child leads a group
+// covering CLI, server and pool, so one SIGKILL ends the tree cleanly. The
+// `start` server keeps the graceful ladder: it carries live SSE streams and
+// in-flight requests a SIGKILL would sever mid-response.
+wireChildProcessLifecycle(startNext(), process, undefined, console.error, {
+  restart: startNext,
+  killSignal: mode === "dev" ? "SIGKILL" : undefined,
+});

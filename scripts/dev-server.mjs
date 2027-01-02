@@ -176,7 +176,14 @@ function startNext() {
   return child;
 }
 armDevServerRecordCleanup(pkgDir);
-const lifecycle = wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext });
+// `killSignal: "SIGKILL"`: a dev server stopped by SIGTERM/SIGINT tears its
+// Turbopack loader pool down by SIGINT-ing the workers mid-compile, and that
+// is the crash report (`Node.js subprocess crashed while evaluating loaders
+// … exited with signal: 2 (SIGINT) … reading packet length`). The child leads
+// its own process group (spawnOwnedChildProcess), so one group SIGKILL ends
+// the CLI, the server and the loader pool with no signal reaching a worker
+// and no graceful teardown to storm through.
+const lifecycle = wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext, killSignal: "SIGKILL" });
 // The child exists and is supervised: from this call it owns shutdown, and a
 // signal that arrived during the runtime start takes effect now.
 startupSignals.open();
@@ -196,9 +203,12 @@ startParentDeathWatch({
         // Not a group leader; the supervised child's own kill below covers it.
       }
     }
-    // The whole ladder, into the group the child leads: SIGTERM, SIGINT, SIGKILL.
-    // A group is signalled only while it is verifiably this child's; the Pi SDK
-    // runtime runs in a session of its own and is never reachable from here.
-    void shutdownChild(lifecycle.getChild(), 10_000, { politeStages: ["SIGINT"] }).then(() => process.exit(0));
+    // The whole ladder, into the group the child leads: SIGKILL at once. No
+    // polite stage here - `firstSignal: "SIGKILL"` skips the SIGTERM/SIGINT
+    // grace, which into a running `next dev` is the loader-pool teardown storm
+    // above. The owner is already dead; nothing is waiting for a graceful
+    // flush. A group is signalled only while it is verifiably this child's; the
+    // Pi SDK runtime runs in a session of its own and is never reachable here.
+    void shutdownChild(lifecycle.getChild(), 10_000, { firstSignal: "SIGKILL", politeStages: ["SIGKILL"] }).then(() => process.exit(0));
   },
 });

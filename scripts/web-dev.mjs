@@ -133,5 +133,9 @@ if (child.stdout) {
 }
 // A dev server that asks to restart (exit 77) gets a new process here. The ready
 // handoff is attached to the first child only: its job is to open the browser
-// once, and a restart must not open a second window.
-wireChildProcessLifecycle(child, process, undefined, console.error, { restart: startNext });
+// once, and a restart must not open a second window. The stop signal is relayed
+// as a group SIGKILL, not SIGTERM/SIGINT: a `next dev` torn down gracefully
+// SIGINT-s its Turbopack loader pool workers mid-compile (the "Node.js
+// subprocess crashed while evaluating loaders … signal: 2 (SIGINT)" report),
+// and the child leads a group covering CLI, server and pool.
+wireChildProcessLifecycle(child, process, undefined, console.error, { restart: startNext, killSignal: "SIGKILL" });

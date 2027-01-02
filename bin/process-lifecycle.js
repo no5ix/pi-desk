@@ -354,6 +354,7 @@ function wireChildProcessLifecycle(
     restartWindowMs = DEFAULT_RESTART_WINDOW_MS,
     onRestart,
     now = Date.now,
+    killSignal,
   } = options;
   const signalHandlers = new Map();
   let shutdownTimer;
@@ -458,7 +459,19 @@ function wireChildProcessLifecycle(
       shuttingDown = true;
       shutdownInFlight = true;
       const target = current;
-      const ladderOptions = { firstSignal: signal };
+      // A dev launcher passes `killSignal: "SIGKILL"`: the graceful path is
+      // the crash. A `next dev` that takes SIGTERM/SIGINT tears down its
+      // Turbopack loader pool by SIGINT-ing the workers, and a pool worker
+      // killed mid-`evaluate` prints the loader-crash block on the
+      // operator's terminal ("Node.js subprocess crashed while evaluating
+      // loaders … Node.js process exited with signal: 2 (SIGINT) … reading
+      // packet length"). The whole tree lives in the child's own process
+      // group, so one SIGKILL ends CLI, server and loader pool together -
+      // no signal reaches a worker, no half-torn-down pool prints anything.
+      // The measured case: stopping the gateway-owned dev server on the
+      // default port (30141, the Tailscale Serve entry) while a page compile
+      // was running.
+      const ladderOptions = { firstSignal: killSignal ?? signal };
       // The ladder owns the stop: `SIGTERM`, then `SIGINT`, then the kill, each
       // polite signal inside the grace window. A shutdown the user asked for
       // stays quiet; a child that ignored every polite signal is news.
