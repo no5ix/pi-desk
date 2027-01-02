@@ -2661,21 +2661,21 @@ function TextFileViewer({
   // what the row can pay — an outline that reflows the text it points at is a bad way to
   // read a file, so it never takes more than the sheet's 45% share.
   const tocWidthRef = useRef(TOC_DEFAULT_WIDTH);
-  /** The header's mode strip, measured for the outline's floor (see `TOC_MIN_WIDTH`). The
+  /** The header's mode menu, measured for the outline's floor (see `TOC_MIN_WIDTH`). The
    *  menu is conditional markup — a file with a single view has none — so the measurement
    *  answers 0 and the fallback takes over. */
   const modeMenuRef = useRef<HTMLDivElement | null>(null);
   const [tocMinWidth, setTocMinWidth] = useState(TOC_MIN_WIDTH);
   const measureTocFloor = useCallback(() => {
-    const strip = modeMenuRef.current;
+    const modeMenu = modeMenuRef.current;
     // The floor is the **whole menu button**: its drawn width, not the switch's
     // own box, and one pixel under that sum (2026-12, by request). A box measured through
     // the header's pressure answered less than the menu button's width, and rounding down
     // left the outline a fraction under the row it may not be narrower than. The sum is
-    // exactly the buttons' width; `ceil` keeps the floor from landing under it, and the
+    // exactly the menu button's width; `ceil` keeps the floor from landing under it, and the
     // pixel comes off so the column rests a hair inside the button rather than a hair past it.
-    const measured = strip
-      ? Math.max(0, Math.ceil([...strip.children].reduce((sum, tab) => sum + tab.getBoundingClientRect().width, 0)) - 1)
+    const measured = modeMenu
+      ? Math.max(0, Math.ceil([...modeMenu.children].reduce((sum, button) => sum + button.getBoundingClientRect().width, 0)) - 1)
       : 0;
     const floor = measured > 0 ? measured : TOC_MIN_WIDTH;
     // The updater answers the same number when nothing moved, so the observer's first
