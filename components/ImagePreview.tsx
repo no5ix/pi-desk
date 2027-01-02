@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { isImeComposing } from "@/lib/ime";
 import WheelGestures, { type WheelEventState } from "wheel-gestures";
+import { resolveWheelGestureStep } from "@/lib/image-preview-wheel-gestures";
 
 interface ImagePreviewProps {
   src: string;
@@ -160,25 +161,14 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
       reverseSign: [false, false, false],
     });
     const onWheelGesture = (state: WheelEventState) => {
-      // A fresh physical input can interrupt the previous gesture's momentum.
-      // wheel-gestures reports that boundary as isMomentumCancel, not isStart.
-      if (state.isStart || state.isMomentumCancel) wheelGestureRef.current = { fired: false };
-      const gesture = wheelGestureRef.current;
-      const [movementX, movementY] = state.axisMovement;
-
-      if (
-        !gesture.fired
-        && Math.abs(movementX) >= WHEEL_STEP_PX
-        && Math.abs(movementX) > Math.abs(movementY)
-        // A momentum-cancel event closes the old gesture; it is not a new swipe.
-        && !state.isMomentumCancel
-        && (state.isStart || state.isMomentum || state.isEnding)
-      ) {
-        gesture.fired = true;
-        requestWheelStep(movementX > 0 ? 1 : -1);
-      }
-
-      if (state.isEnding) wheelGestureRef.current = { fired: false };
+      // One pure decision per published state. The recognition rule — one turn
+      // per physical gesture, momentum never a second turn, the
+      // momentum-cancel boundary not a swipe, vertical streams navigating
+      // nothing — lives in lib/image-preview-wheel-gestures.ts, where the
+      // tests drive it with the real wheel-gestures recognizer.
+      const { gesture, direction } = resolveWheelGestureStep(state, wheelGestureRef.current, WHEEL_STEP_PX);
+      wheelGestureRef.current = gesture;
+      if (direction) requestWheelStep(direction);
     };
 
     const unobserve = wheelGestures.observe(dialog);

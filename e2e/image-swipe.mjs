@@ -226,28 +226,41 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
     const y = Math.round(box.y + box.height / 2);
     await page.mouse.move(box.x + box.width / 2, y);
 
-    // A trackpad reports finger-driven input separately from inertial momentum.
-    // Synthetic WheelEvents do not carry that browser-specific field by default, so
-    // define it explicitly: the first event is physical input, subsequent events are
-    // momentum. This lets the E2E exercise the exact cancellation boundary.
+    // A synthetic trackpad flick, shaped the way the recognizer reads one.
+    // wheel-gestures infers momentum from deceleration — the five most recent
+    // merged-pair acceleration factors inside [0.6, 0.96] — and closes a
+    // gesture ~24ms (momentum) / ~100ms (physical) after its last event, and
+    // it ignores any browser inertia flag: the stream's shape is the gesture.
+    // So the flick below is a two-event press ramp (accelerating) and a long
+    // tail whose merged pairs decay at ~0.82–0.88, all deltas under the
+    // recognizer's 700px clamp, spaced 16ms — 60Hz, the rate a trackpad
+    // reports at. Its momentum phase is real: recognized mid-stream, and
+    // still running for ~150ms when the stream ends. lib/
+    // image-preview-wheel-gestures.test.mjs drives these exact streams
+    // through the real recognizer and pins what every phase must do.
+    const TRACKPAD_INTERVAL_MS = 16;
+    const FLICK = [4, 14, 46, 40, 35, 31, 27, 24, 21, 19, 17, 15, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3];
+    // A hard, new physical press: its 60px opening is far above the
+    // momentum-cancel bar (twice the last momentum delta, floor 2), so it
+    // interrupts the inertia of a gesture whose momentum phase is running.
+    const FLICK_INTERRUPT = [60, 50, 44, 38, 33, 28, 24, 21, 18, 15, 13, 11, 9, 8, 7, 6, 5, 4, 3];
     const dispatchTrackpadGesture = async (deltas) => {
-      await page.evaluate(async (values) => {
+      await page.evaluate(async ({ values, intervalMs }) => {
         const dialog = document.querySelector(".image-preview-dialog");
-        for (let i = 0; i < values.length; i += 1) {
-          const event = new WheelEvent("wheel", {
-            deltaX: values[i], bubbles: true, cancelable: true,
-          });
-          Object.defineProperty(event, "momentum", { value: i > 0 });
-          dialog.dispatchEvent(event);
-          await new Promise((resolve) => setTimeout(resolve, 8));
+        for (const deltaX of values) {
+          dialog.dispatchEvent(new WheelEvent("wheel", { deltaX, bubbles: true, cancelable: true }));
+          await new Promise((resolve) => setTimeout(resolve, intervalMs));
         }
-      }, deltas);
+      }, { values: deltas, intervalMs: TRACKPAD_INTERVAL_MS });
     };
-    // The first physical flick turns immediately; its inertial tail must not turn again.
-    await dispatchTrackpadGesture([120, 96, 77, 61, 49, 39, 31, 25, 20, 16, 13, 10, 8, 6]);
-    // A second physical flick interrupts that momentum and must be retained while the
-    // first slide is animating.
-    await dispatchTrackpadGesture([140, 112, 90, 72, 58, 46, 37, 29, 23, 18, 14, 11, 9, 7]);
+    // The first flick turns once — at the momentum the recognizer reports —
+    // and its inertial tail turns nothing. The second flick is a separate
+    // physical gesture: the quiet gap puts it past the first gesture's
+    // end-of-stream timer, so it is recognized as its own gesture and turns
+    // its own page.
+    await dispatchTrackpadGesture(FLICK);
+    await page.waitForTimeout(260);
+    await dispatchTrackpadGesture(FLICK_INTERRUPT);
     await page.waitForTimeout(900);
     const secondGesture = await page.evaluate(read);
     assert.equal(secondGesture.label, "3 / 3", `a second physical gesture turns the next page (${secondGesture.label})`);
@@ -277,14 +290,15 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
     await page.waitForTimeout(260);
     assert.equal((await page.evaluate(read)).label, "3 / 3", `${name}: and backwards`);
 
-    // Use complete physical-plus-momentum streams here too. A short four-event
-    // burst does not reliably reach the recognizer's momentum phase and therefore
-    // cannot prove that a second recognized flick is queued during the animation.
-    await dispatchTrackpadGesture([120, 96, 77, 61, 49, 39, 31, 25, 20, 16, 13, 10, 8, 6]);
-    // The first flick starts the slide immediately; the second physical input
-    // interrupts its momentum before the slide has finished.
-    await dispatchTrackpadGesture([140, 112, 90, 72, 58, 46, 37, 29, 23, 18, 14, 11, 9, 7]);
-    await page.waitForTimeout(750);
+    // The first flick starts its slide when the recognizer reports momentum.
+    // The second press arrives without a gap — over the first gesture's
+    // inertia, while that slide is still animating — and its recognized turn
+    // is queued, not lost. Whichever way the boundary lands (momentum cancel
+    // inside the recognizer's 24ms window, or a fresh start just past it),
+    // the second physical gesture must turn exactly one page.
+    await dispatchTrackpadGesture(FLICK);
+    await dispatchTrackpadGesture(FLICK_INTERRUPT);
+    await page.waitForTimeout(900);
     assert.equal((await page.evaluate(read)).label, "2 / 3", `${name}: a second flick during animation is preserved`);
 
     await page.keyboard.press("Escape");

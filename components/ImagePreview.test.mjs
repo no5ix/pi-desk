@@ -104,16 +104,23 @@ test("image navigation is serialized and uses an animated three-image track", ()
 });
 
 
-test("trackpad wheel gestures use momentum-aware gesture recognition instead of local timing heuristics", () => {
+test("trackpad wheel gestures use momentum-aware gesture recognition instead of local timing heuristics", async () => {
+  const gestureRuleSource = await readFile(new URL("../lib/image-preview-wheel-gestures.ts", import.meta.url), "utf8");
   assert.match(source, /import WheelGestures, \{ type WheelEventState \} from "wheel-gestures"/);
   assert.match(source, /WheelGestures\(\{[\s\S]*?preventWheelAction: "x"/);
   assert.match(source, /wheelGestures\.observe\(dialog\)/);
   assert.match(source, /wheelGestures\.on\("wheel", onWheelGesture\)/);
-  assert.match(source, /state\.isStart \|\| state\.isMomentumCancel/);
-  assert.match(source, /!state\.isMomentumCancel/, "a momentum-cancel boundary must not count as a swipe");
+  // The recognition decision is one pure function, driven by the real
+  // recognizer in lib/image-preview-wheel-gestures.test.mjs: the component
+  // wires it, the helper carries the momentum contract.
+  assert.match(source, /resolveWheelGestureStep\(state, wheelGestureRef\.current, WHEEL_STEP_PX\)/);
   assert.match(source, /const WHEEL_STEP_PX = 24/, "short trackpad flicks should respond without accumulating excessive travel");
-  assert.match(source, /state\.isStart/);
-  assert.match(source, /state\.isEnding/);
-  assert.match(source, /pendingWheelDirectionsRef\.current\.push\(direction\)/);
+  assert.match(gestureRuleSource, /state\.isStart \|\| state\.isMomentumCancel/);
+  assert.match(gestureRuleSource, /!state\.isMomentumCancel/, "a momentum-cancel boundary must not count as a swipe");
+  assert.match(gestureRuleSource, /state\.isStart \|\| state\.isMomentum \|\| state\.isEnding/, "turn on a strong first event, on recognized momentum, or at a momentum-free end");
+  assert.match(gestureRuleSource, /Math\.abs\(movementX\) >= stepPx/, "a flick turns at its threshold");
+  assert.match(gestureRuleSource, /Math\.abs\(movementX\) > Math\.abs\(movementY\)/, "a vertical stream turns no page");
+  assert.match(gestureRuleSource, /state\.isEnding \? \{ fired: false \}/, "the record resets at the gesture's end");
+  assert.match(source, /pendingWheelDirectionsRef\.current\.push\(direction\)/, "a recognized gesture during an animation is queued, not lost");
   assert.doesNotMatch(source, /WHEEL_GESTURE_END_MS|WHEEL_RESTART_MIN_PX|WHEEL_RESTART_FACTOR/);
 });
