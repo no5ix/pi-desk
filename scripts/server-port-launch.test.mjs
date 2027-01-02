@@ -254,7 +254,7 @@ test("npm run dev:lan and start:lan take the requested port, and start keeps the
   assert.ok(startArgv.includes("--keepAliveTimeout"), `lan start drops the keep-alive window: ${JSON.stringify(startArgv)}`);
 });
 
-test("LAN mode defaults beyond both gateway ports", async (t) => {
+test("LAN mode defaults to the gateway port so the existing Tailscale Serve mapping keeps working", async (t) => {
   const dir = await makeCheckout();
   t.after(() => rm(dir, { recursive: true, force: true }));
   const env = {
@@ -275,10 +275,8 @@ test("LAN mode defaults beyond both gateway ports", async (t) => {
   const argv = nextArgv(result);
   assert.ok(argv, `LAN dev printed no NEXT_ARGV: ${result.stdout}${result.stderr}`);
   const port = Number(argv[argv.indexOf("-p") + 1]);
-  assert.ok(port > 30142, `LAN direct serving must not use either gateway port: ${JSON.stringify(argv)}`);
-  const startMatch = result.stdout.match(/first free port from (\d+)/);
-  assert.ok(startMatch, result.stdout);
-  assert.ok(Number(startMatch[1]) >= 30143, `LAN allocation started inside the gateway range: ${result.stdout}`);
+  assert.equal(port, 30141, `the direct LAN server must take over the port already configured in Tailscale Serve: ${JSON.stringify(argv)}`);
+  assert.match(result.stdout, /first free port from 30141/);
 });
 
 test("a checkout with no installed dependencies says npm ci, not Cannot find module", async (t) => {
