@@ -1,12 +1,6 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, useRef, useCallback, useMemo, type ComponentPropsWithoutRef, type CSSProperties, type MouseEvent, type ReactNode } from "react";
-import {
-  createElement as renderSyntaxNode,
-  type SyntaxHighlighterProps,
-} from "react-syntax-highlighter";
-import { SyntaxHighlighter } from "@/lib/syntax-highlighting";
-import { calmCodeTheme, markdownCodeTheme } from "@/lib/code-theme";
 import { CodeEditor, type CodeEditorHandle } from "./CodeEditor";
 import { openGitHubBlamePage } from "./git/git-api";
 import {
@@ -34,7 +28,6 @@ import { readEditorAutoSave, subscribeEditorAutoSave } from "@/lib/editor/auto-s
 import { readOutcomeOf, type ReadReason } from "@/lib/editor/document-sync";
 import { currentPlatform, parseKeybinding } from "@/lib/editor/settings/keys";
 import { piDeskChords } from "@/lib/editor/settings/apply";
-import { SOURCE_HIGHLIGHT_MAX_LINES, sourceHighlightWindow } from "@/lib/source-highlight-window";
 import { perf } from "@/lib/perf-marks";
 import ReactMarkdown from "react-markdown";
 import {
@@ -61,7 +54,7 @@ import { MonacoDiffView, preloadMonacoDiffForPaths } from "./MonacoDiffView";
 import { MarkdownMenuButton } from "./MarkdownMenuButton";
 import type { GitFileDiffResponse, SessionFileDiffResponse } from "@/lib/git-types";
 import { getFileIcon } from "./FileIcons";
-import { FileSaveIcon, type FileViewModeGlyph } from "./FileViewModeIcons";
+import { FileSaveIcon } from "./FileViewModeIcons";
 import { FileViewModeMenu } from "./FileViewModeMenu";
 import { useI18n } from "@/hooks/useI18n";
 import { COARSE_POINTER_QUERY } from "@/hooks/useIsMobile";
@@ -71,14 +64,10 @@ import { isTauriDesktop } from "@/lib/desktop-updater";
 import { revealLabelKey } from "@/lib/file-context-menu";
 import { appNotify } from "@/lib/notification-store";
 import {
-  enabledFileDisplayMode,
   fallbackFileDisplayMode,
-  isFileDisplayModeEnabled,
-  offeredFileDisplayModes,
   resolveFileViewerHost,
   resolveInitialFileDisplayMode,
   resolveInitialWrapLines,
-  SOURCE_VIEW_ENABLED,
   type FileViewerDisplayMode as DisplayMode,
   type FileViewerHost,
   type FileViewerState,
@@ -204,7 +193,6 @@ interface Props {
    */
   compareWith?: string | null;
   onOpenFile?: (filePath: string, page?: number) => void;
-  onMentionLines?: (relativePath: string, startLine: number, endLine: number) => void;
   /** Insert this file's relative path into the chat input (@ mention). */
   onAtMention?: (relativePath: string, isDir: boolean) => void;
   gitRefreshKey?: number;
@@ -357,19 +345,13 @@ const TOC_MAX_ROW_SHARE = 0.45;
  *  words of the `File Mode` button's list, each row's tooltip, and its accessible name. The
  *  button itself paints only the label `files.fileMode` and the current view's glyph. */
 const DISPLAY_MODE_LABEL_KEYS: Record<DisplayMode, string> = {
-  source: "i18n.source",
   preview: "i18n.preview",
   diff: "i18n.diff",
   edit: "i18n.edit",
 };
 
 /** The glyph a tab draws for its mode. The keys are the modes, so the map is the type. */
-const DISPLAY_MODE_GLYPHS: Record<DisplayMode, FileViewModeGlyph> = {
-  source: "source",
-  preview: "preview",
-  diff: "diff",
-  edit: "edit",
-};
+
 
 /** The route's reason, in the pack's words. Four refusals, four sentences. */
 const DIFF_DENIAL_KEYS: Record<string, string> = {
@@ -403,50 +385,6 @@ const COMPARE_FAILURE_KEYS: Record<CompareFailureCode, string> = {
   DIFF_FAILED: "files.compareLoadFailed",
 };
 
-const FILE_CODE_STYLE: CSSProperties = {
-  fontFamily: "var(--font-mono)",
-  fontSize: "var(--fs-body)",
-  lineHeight: 1.6,
-};
-
-const FILE_LINE_NUMBER_STYLE: CSSProperties = {
-  width: 48,
-  minWidth: 48,
-  padding: "0 10px",
-  textAlign: "right",
-  color: "var(--text-dim)",
-  background: "var(--bg-panel)",
-  borderRight: "var(--hairline) solid var(--border)",
-  fontFamily: "var(--font-mono)",
-  fontSize: "var(--fs-micro)",
-  fontStyle: "normal",
-  fontVariantNumeric: "tabular-nums",
-  lineHeight: "20.8px",
-  userSelect: "none",
-  flexShrink: 0,
-  verticalAlign: "top",
-};
-
-// The gutter stays put while a wide line scrolls sideways: `position: sticky`
-// against the viewer's own scroller. Only the highlighted Source view (at most
-// SOURCE_HIGHLIGHT_MAX_LINES rows) pins it; the browser repositions every sticky
-// number on each scroll, which a long lightweight file cannot afford.
-const FILE_PINNED_LINE_NUMBER_STYLE: CSSProperties = {
-  ...FILE_LINE_NUMBER_STYLE,
-  position: "sticky",
-  left: 0,
-  zIndex: 1,
-};
-
-type SourceCodeRendererProps = Parameters<NonNullable<SyntaxHighlighterProps["renderer"]>>[0] & {
-  wrapLines: boolean;
-};
-
-interface SelectedLineRange {
-  startLine: number;
-  endLine: number;
-}
-
 function MentionIcon({ size = 14 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -454,107 +392,6 @@ function MentionIcon({ size = 14 }: { size?: number }) {
       <path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" />
     </svg>
   );
-}
-
-function closestSourceLine(node: Node): HTMLElement | null {
-  const element = node.nodeType === Node.ELEMENT_NODE
-    ? node as Element
-    : node.parentElement;
-  return element?.closest<HTMLElement>(".file-source-line[data-line-number]") ?? null;
-}
-
-function getSelectedSourceLineRange(root: HTMLElement, selection: Selection | null): SelectedLineRange | null {
-  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
-
-  const range = selection.getRangeAt(0);
-  if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
-
-  let startElement = closestSourceLine(range.startContainer);
-  let endElement = closestSourceLine(range.endContainer);
-  if (!startElement || !endElement || !root.contains(startElement) || !root.contains(endElement)) return null;
-
-  let startLine = Number(startElement.dataset.lineNumber);
-  let endLine = Number(endElement.dataset.lineNumber);
-  if (!Number.isInteger(startLine) || !Number.isInteger(endLine)) return null;
-
-  if (startLine < endLine) {
-    // Browser ranges can start at the end of the preceding line or end at the
-    // start of the following line. Exclude either boundary line when none of
-    // its source text is actually selected.
-    const startContent = startElement.querySelector<HTMLElement>(".file-source-line-content");
-    if (startContent?.contains(range.startContainer)) {
-      const selectedSuffix = document.createRange();
-      selectedSuffix.selectNodeContents(startContent);
-      selectedSuffix.setStart(range.startContainer, range.startOffset);
-      if (selectedSuffix.toString().length === 0) {
-        const nextLine = startElement.nextElementSibling;
-        if (nextLine instanceof HTMLElement && nextLine.matches(".file-source-line[data-line-number]")) {
-          startElement = nextLine;
-          startLine = Number(startElement.dataset.lineNumber);
-        }
-      }
-    }
-
-    const endContent = endElement.querySelector<HTMLElement>(".file-source-line-content");
-    if (endContent?.contains(range.endContainer)) {
-      const selectedPrefix = document.createRange();
-      selectedPrefix.selectNodeContents(endContent);
-      selectedPrefix.setEnd(range.endContainer, range.endOffset);
-      if (selectedPrefix.toString().length === 0) {
-        const previousLine = endElement.previousElementSibling;
-        if (previousLine instanceof HTMLElement && previousLine.matches(".file-source-line[data-line-number]")) {
-          endElement = previousLine;
-          endLine = Number(endElement.dataset.lineNumber);
-        }
-      }
-    }
-  }
-
-  if (startLine > endLine) return null;
-  return { startLine, endLine };
-}
-
-function SourceCodeRenderer({ rows, stylesheet, useInlineStyles, wrapLines }: SourceCodeRendererProps) {
-  return rows.map((row, lineIndex) => {
-    const children = row.children ?? [];
-    const firstChildClasses = children[0]?.properties?.className;
-    const hasLineNumber = Array.isArray(firstChildClasses)
-      && firstChildClasses.includes("react-syntax-highlighter-line-number");
-    const lineNumberNode = hasLineNumber ? children[0] : null;
-    const contentNodes = hasLineNumber ? children.slice(1) : children;
-
-    return (
-      <span
-        className="file-source-line"
-        data-line-number={lineIndex + 1}
-        key={`source-line-${lineIndex}`}
-        style={{ display: "flex", minWidth: "100%" }}
-      >
-        {lineNumberNode && renderSyntaxNode({
-          node: lineNumberNode,
-          stylesheet,
-          useInlineStyles,
-          key: `source-line-number-${lineIndex}`,
-        })}
-        <span
-          className="file-source-line-content"
-          style={{
-            flex: "1 1 auto",
-            minWidth: 0,
-            overflowWrap: wrapLines ? "anywhere" : "normal",
-            whiteSpace: wrapLines ? "pre-wrap" : "pre",
-          }}
-        >
-          {contentNodes.map((node, tokenIndex) => renderSyntaxNode({
-            node,
-            stylesheet,
-            useInlineStyles,
-            key: `source-token-${lineIndex}-${tokenIndex}`,
-          }))}
-        </span>
-      </span>
-    );
-  });
 }
 
 /**
@@ -1261,7 +1098,6 @@ export function FileViewer({
   diffCommitSha,
   compareWith,
   onOpenFile,
-  onMentionLines,
   onAtMention,
   gitRefreshKey,
   initialDisplayMode,
@@ -1327,7 +1163,7 @@ export function FileViewer({
   if (isDocumentPreviewPath(filePath)) {
     return <DocumentViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} initialPage={initialPage} watchEnabled={watchEnabled} />;
   }
-  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} diffSessionId={diffSessionId} diffCommitSha={diffCommitSha} compareWith={compareWith} onOpenFile={onOpenFile} onMentionLines={onMentionLines} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} revealLine={revealLine} revealToken={revealToken} onStateChange={onStateChange} watchEnabled={watchEnabled} onDirtyChange={onDirtyChange} initialDraft={initialDraft} onDraftChange={onDraftChange} documentKey={documentKey} saveLabelKey={saveLabelKey} languageOverride={languageOverride} onLanguageChange={onLanguageChange} indentOverride={indentOverride} onIndentChange={onIndentChange} previewEnabled={previewEnabled} />;
+  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} diffSessionId={diffSessionId} diffCommitSha={diffCommitSha} compareWith={compareWith} onOpenFile={onOpenFile} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} revealLine={revealLine} revealToken={revealToken} onStateChange={onStateChange} watchEnabled={watchEnabled} onDirtyChange={onDirtyChange} initialDraft={initialDraft} onDraftChange={onDraftChange} documentKey={documentKey} saveLabelKey={saveLabelKey} languageOverride={languageOverride} onLanguageChange={onLanguageChange} indentOverride={indentOverride} onIndentChange={onIndentChange} previewEnabled={previewEnabled} />;
 }
 
 function TextFileViewer({
@@ -1338,7 +1174,6 @@ function TextFileViewer({
   diffCommitSha,
   compareWith,
   onOpenFile,
-  onMentionLines,
   onAtMention,
   gitRefreshKey,
   initialDisplayMode,
@@ -1581,7 +1416,6 @@ function TextFileViewer({
    * hook above the flags the fallback is derived from, and a writer that took the fallback in
    * its dependency list would be re-created by every read and re-fire every effect that uses it.
    */
-  const fallbackDisplayModeRef = useRef<DisplayMode>(requestedInitialDisplayMode);
   /**
    * The Diff pane's verdict: its right column **is this file**, and the reader can
    * type in it. Read by the save machine's gate and by the Cmd/S+S gesture exactly as
@@ -1641,7 +1475,6 @@ function TextFileViewer({
   // callback in the dependency list, every shell render re-fired the report, and a
   // report the shell answered with a new tab array is a render loop.
   const onDirtyChangeRef = useRef(onDirtyChange);
-  const [selectedLineRange, setSelectedLineRange] = useState<SelectedLineRange | null>(null);
 
   onStateChangeRef.current = onStateChange;
   onDirtyChangeRef.current = onDirtyChange;
@@ -1687,7 +1520,7 @@ function TextFileViewer({
     // open hint, a record restored from the panel's storage. The file's own fallback answers,
     // and it is asked of the same gate, so a writer can never land a tab in a view the app
     // does not show.
-    const next = enabledFileDisplayMode(nextDisplayMode, fallbackDisplayModeRef.current);
+    const next = nextDisplayMode;
     viewerStateRef.current.displayMode = next;
     if (options?.picked) viewerStateRef.current.displayModePicked = true;
     displayModeRef.current = next;
@@ -2819,12 +2652,10 @@ function TextFileViewer({
   // The diff's two mode rules — demote when the diff answers "no change", restore the
   // diff a caller asked for — sit **below** `effectiveDisplayMode`, because the view a
   // demote lands on is decided from this file's list of views: the read view is switched
-  // off (`SOURCE_VIEW_ENABLED`, 2026-12 by request), so a tab that loses its diff — the
   // reader staged the file, the agent committed it — answers a view the app shows, never
   // the read view.
 
   const viewerContent = data?.content ?? "";
-  const sourceLines = useMemo(() => viewerContent.split("\n"), [viewerContent]);
   // The outline. It is a column of the panel, and with no record behind it it
   // starts **closed**: the headings of a Markdown file are the shape of it, and a
   // reader who opened the file to read wants the text, not a second column of
@@ -3027,7 +2858,6 @@ function TextFileViewer({
    *
    * The list is computed **here** because the mode below is decided from it, and the two
    * diff effects under it are the mode's own rule. `displayModes` is the menu's list:
-   * `offeredFileDisplayModes` takes out any view the app has switched off, and the read
    * view is switched off (2026-12, by request), so no file ever offers `Source` and no
    * rule can land a tab in it. `fallbackDisplayMode` is what every "the asked view is
    * gone" rule answers with — the diff that resolved to no change, the preview whose
@@ -3042,11 +2872,9 @@ function TextFileViewer({
     : isDeletedDiff
       ? ["diff"]
       : [
-          // The read view is the one switchable view: with `SOURCE_VIEW_ENABLED` off its
           // key is not in the list at all, so the menu has no row for it and the tab has
           // no way to ask for it. The renderer below stays exactly as it was — the switch
           // is the flag, not a deletion.
-          ...(SOURCE_VIEW_ENABLED ? (["source"] as const) : []),
           ...(hasPreview ? ["preview" as const] : []),
           // A comparison tab always offers Diff: its answer can be a patch, an
           // "identical" sentence, or a refusal, and all three are about the pair,
@@ -3054,13 +2882,12 @@ function TextFileViewer({
           ...(hasDiff || isCompareTab ? ["diff" as const] : []),
           ...(canEdit ? ["edit" as const] : []),
         ];
-  const displayModes = offeredFileDisplayModes(fileViewModes);
+  const displayModes = fileViewModes;
   const fallbackDisplayMode = fallbackFileDisplayMode(displayModes);
   // The mode's writer is a hook above the derived flags, so it reads this file's own
   // fallback through a ref — the same shape the path and the shell writer use. A writer
   // that named its fallback in the hook's dependency list would re-create the writer on
   // every read and re-fire every effect that takes it.
-  fallbackDisplayModeRef.current = fallbackDisplayMode;
   /**
    * The diff has answered "no change" — the predicate the demote effect writes into state,
    * asked here too so the render and the effect give the same view in the same frame. A
@@ -3081,9 +2908,7 @@ function TextFileViewer({
         ? fallbackDisplayMode
         : displayMode === "edit" && !canEdit
           ? fallbackDisplayMode
-          : !isFileDisplayModeEnabled(displayMode)
-            ? fallbackDisplayMode
-            : displayMode;
+          : displayMode;
 
   // Keep the viewer mounted to preserve editor and tab state, but suspend all
   // expensive preview preparation while its containing panel is closed.
@@ -3348,144 +3173,6 @@ function TextFileViewer({
     frame = window.requestAnimationFrame(apply);
     return () => window.cancelAnimationFrame(frame);
   }, [revealLine, revealToken, loading, data, effectiveDisplayMode, filePath, fetchContent, updateDisplayMode, canEdit, fallbackDisplayMode]);
-  // Prism colours the top of the document and the plain rows carry the rest, so a
-  // 5946-line file is not one flat colour because it is long. `lib/source-highlight-window.ts`
-  // is the number and the reason for it; the notice under the code is the promise.
-  const sourceWindow = sourceHighlightWindow(sourceLines.length);
-  const sourceHighlightCapped = sourceWindow.capped
-    && !(effectiveDisplayMode === "diff" && hasDiff)
-    && !(effectiveDisplayMode === "preview" && hasPreview);
-  const sourceHighlightContent = sourceHighlightCapped
-    ? sourceLines.slice(0, sourceWindow.highlightedLines).join("\n")
-    : viewerContent;
-  // react-syntax-highlighter rebuilds every token element on each render, which
-  // costs hundreds of milliseconds on large files. Cache the rendered trees so
-  // unrelated re-renders (panel open/close, selection changes) reuse them as-is.
-  // Markdown reads through its own sheet: Prism's markdown grammar aliases a
-  // heading to `title`/`bold`/`important` and inline code to `keyword`, so a
-  // sheet built for code roles paints a document as code — an emphasis in the
-  // string green, a code span in the keyword orange — while the preview shows the
-  // palette's headings and code chips. One language, two moods.
-  const sourceTheme = language === "markdown" ? markdownCodeTheme : calmCodeTheme;
-  const highlightedSource = useMemo(
-    () => (
-      <SyntaxHighlighter
-        className={wrapLines ? "file-source-view is-wrapped" : "file-source-view"}
-        language={language === "text" ? "plaintext" : language}
-        style={sourceTheme}
-        showLineNumbers
-        lineNumberStyle={wrapLines ? FILE_LINE_NUMBER_STYLE : FILE_PINNED_LINE_NUMBER_STYLE}
-        customStyle={{
-          margin: 0,
-          padding: 0,
-          border: 0,
-          background: "var(--bg)",
-          ...FILE_CODE_STYLE,
-          width: wrapLines ? "100%" : "max-content",
-          minWidth: "100%",
-          minHeight: "100%",
-          overflow: "visible",
-        }}
-        codeTagProps={{
-          style: {
-            fontFamily: "var(--font-mono)",
-            overflowWrap: wrapLines ? "anywhere" : "normal",
-          },
-        }}
-        renderer={(rendererProps) => (
-          <SourceCodeRenderer {...rendererProps} wrapLines={wrapLines} />
-        )}
-        wrapLongLines={wrapLines}
-      >
-        {sourceHighlightContent}
-      </SyntaxHighlighter>
-    ),
-    [language, sourceHighlightContent, wrapLines, sourceTheme],
-  );
-  // The rows under the coloured window: the plain renderer the pane already had,
-  // numbered from the first line Prism did not reach.
-  const lightweightSourceLines = useMemo(
-    () => sourceHighlightCapped ? sourceLines.slice(sourceWindow.highlightedLines).map((line, index) => {
-      const lineNumber = sourceWindow.highlightedLines + index + 1;
-      return (
-        <span
-          className="file-source-line"
-          data-line-number={lineNumber}
-          key={`source-line-${lineNumber}`}
-          style={{ display: "flex", minWidth: "100%" }}
-        >
-          <span aria-hidden="true" style={FILE_LINE_NUMBER_STYLE}>
-            {lineNumber}
-          </span>
-          <span
-            className="file-source-line-content"
-            style={{
-              flex: "1 1 auto",
-              minWidth: 0,
-              overflowWrap: wrapLines ? "anywhere" : "normal",
-              whiteSpace: wrapLines ? "pre-wrap" : "pre",
-            }}
-          >
-            {line}
-          </span>
-        </span>
-      );
-    }) : null,
-    [sourceLines, sourceHighlightCapped, sourceWindow.highlightedLines, wrapLines],
-  );
-
-  useEffect(() => {
-    const updateSelectedLineRange = () => {
-      const root = contentRef.current;
-      setSelectedLineRange((current) => {
-        const next = onMentionLines && displayMode === "source" && root
-          ? getSelectedSourceLineRange(root, window.getSelection())
-          : null;
-        // Skip no-op updates: selectionchange fires continuously while dragging,
-        // and a fresh-but-equal range object would re-render the whole viewer.
-        if (current === null && next === null) return current;
-        if (current && next && current.startLine === next.startLine && current.endLine === next.endLine) return current;
-        return next;
-      });
-    };
-
-    updateSelectedLineRange();
-    if (!onMentionLines || displayMode !== "source") return;
-
-    document.addEventListener("selectionchange", updateSelectedLineRange);
-    return () => document.removeEventListener("selectionchange", updateSelectedLineRange);
-  }, [data?.content, displayMode, onMentionLines]);
-
-  const mentionLineRange = useCallback((lineRange: SelectedLineRange | null) => {
-    if (!onMentionLines || !lineRange) return;
-    onMentionLines(
-      getRelativeFilePath(filePath, cwd),
-      lineRange.startLine,
-      lineRange.endLine,
-    );
-  }, [cwd, filePath, onMentionLines]);
-
-  useEffect(() => {
-    if (!onMentionLines || displayMode !== "source") return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat || event.key.toLowerCase() !== "i" || (!event.metaKey && !event.ctrlKey) || event.altKey || event.shiftKey) return;
-
-      const target = event.target;
-      if (target instanceof Element && target.closest("input, textarea, [contenteditable='true']")) return;
-
-      const root = contentRef.current;
-      const lineRange = root ? getSelectedSourceLineRange(root, window.getSelection()) : null;
-      if (!lineRange) return;
-
-      event.preventDefault();
-      mentionLineRange(lineRange);
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [displayMode, mentionLineRange, onMentionLines]);
-
   useEffect(() => {
     if (!scrollRestorePendingRef.current || loading) return;
     if (error && !isDeletedDiff) return;
@@ -3968,36 +3655,22 @@ function TextFileViewer({
                 {t("files.htmlRunScripts")}
               </button>
             )}
-            {(onAtMention || onMentionLines) && (
+            {onAtMention && (
               <button
                 type="button"
                 onPointerDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  // Mention selected lines when a range is active (and line
-                  // mention is wired up); otherwise fall back to a whole-file
-                  // @mention. Same button, behavior follows the selection.
-                  if (selectedLineRange && onMentionLines) {
-                    mentionLineRange(selectedLineRange);
-                  } else {
-                    onAtMention?.(getRelativeFilePath(filePath, cwd), false);
-                  }
-                }}
-                title={
-                  selectedLineRange && onMentionLines
-                    ? `${t("i18n.mentionSelectedLines")} (L${selectedLineRange.startLine}${selectedLineRange.startLine !== selectedLineRange.endLine ? `-L${selectedLineRange.endLine}` : ""})`
-                    : t("files.insertPath")
-                }
+                onClick={() => onAtMention(getRelativeFilePath(filePath, cwd), false)}
+                title={t("files.insertPath")}
                 aria-label={t("files.mention")}
-                disabled={!onAtMention && !onMentionLines}
                 className="file-viewer-icon-button"
               >
                 <MentionIcon size={14} />
               </button>
-            )}
+            )}}
             {/* Word wrap is the view's switch for any text the tab shows, not the read
                 view's: the editor honours it too (`CodeEditor`'s `wordWrap`), and a long
                 line in a narrow panel is the same problem while typing as while reading. */}
-            {(effectiveDisplayMode === "source" || effectiveDisplayMode === "edit") && !isBinary && (
+            {effectiveDisplayMode === "edit" && !isBinary && (
               <>
                 <button
                   type="button"
@@ -4059,7 +3732,7 @@ function TextFileViewer({
             <div ref={modeStripRef} className="file-viewer-mode-switch">
               <FileViewModeMenu
                 modes={displayModes.map((mode) => ({
-                  mode: DISPLAY_MODE_GLYPHS[mode],
+                  mode,
                   label: t(DISPLAY_MODE_LABEL_KEYS[mode]),
                   title: mode === "diff"
                     ? t(diffPaneSource === "session"
@@ -4067,7 +3740,7 @@ function TextFileViewer({
                       : diffPaneSource === "buffer" ? "files.diffFromBufferTitle" : "i18n.compareHead")
                     : t(DISPLAY_MODE_LABEL_KEYS[mode]),
                 }))}
-                current={DISPLAY_MODE_GLYPHS[effectiveDisplayMode]}
+                current={effectiveDisplayMode}
                 // A row of this menu is the reader's own choice: it is the one gesture
                 // whose view the tab's record carries as a pick.
                 onSelect={(mode) => updateDisplayMode(mode, { picked: true })}
@@ -4268,29 +3941,17 @@ function TextFileViewer({
               {t("files.download")}
             </a>
           </div>
-        ) : sourceHighlightCapped ? (
-          <>
-            {highlightedSource}
-            {/* Colour stops here, and the pane says so: a view that stops
-                colouring in silence reads as a highlighter that is broken. */}
-            <div className="file-source-highlight-note">
-              {t("files.sourceHighlightStops", { lines: SOURCE_HIGHLIGHT_MAX_LINES })}
-            </div>
-            <div
-              className="file-source-view is-lightweight"
-              style={{
-                width: wrapLines ? "100%" : "max-content",
-                minWidth: "100%",
-                minHeight: "100%",
-                background: "var(--bg)",
-                ...FILE_CODE_STYLE,
-              }}
-            >
-              {lightweightSourceLines}
-            </div>
-          </>
         ) : (
-          highlightedSource
+          <div className="file-viewer-binary">
+            <span>{t("files.binaryNoPreview")}</span>
+            <a
+              href={getFileApiUrl(filePath, "download", sourceSessionId)}
+              download={getFileName(filePath)}
+              className="file-viewer-mode-button file-viewer-binary-download"
+            >
+              {t("files.download")}
+            </a>
+          </div>
         )}
       </div>
 
