@@ -102,6 +102,11 @@ test("the shell resolves files to Preview or Edit without a Source mode", () => 
   assert.match(block, /displayMode === "edit" && !canEdit\s*\?\s*fallbackDisplayMode/);
   assert.match(block, /displayMode === "preview" && !hasPreview\s*\?\s*fallbackDisplayMode/);
   assert.match(block, /if \(effectiveDisplayMode !== "preview" \|\| !canEdit\) return;\s*updateDisplayMode\("edit"\)/);
+  assert.match(block, /const editorRevealLine = useMemo/);
+  assert.match(block, /loadedLineCount = initialData\.content\.split\("\\n"\)\.length/);
+  assert.match(block, /fetchContent\(filePath, \{ offset: previousOffset, reason: "page" \}\)/);
+  assert.match(block, /dataLoaded \|\| !canEdit \|\| draft !== null/);
+  assert.match(block, /revealLine=\{editorRevealLine\}/);
 });
 
 test("TextFileViewer moves to the file's next view while the preview is unavailable", () => {
