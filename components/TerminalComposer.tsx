@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import { isTouchFocusDevice } from "@/lib/terminal-focus";
 
 /**
  * The phone terminal's command line.
@@ -43,9 +44,8 @@ interface Props {
   onSend: (text: string) => boolean;
   /**
    * Bumped by the panel when the shell's tab is opened for the reader (`TerminalTab.activate`,
-   * and the moment the panel starts showing the tab). On a phone that is the whole ask: the
-   * terminal tab opens and the command line is already the field the keyboard belongs to.
-   * Any value above 0 that differs from the last one seen focuses the row.
+   * and the moment the panel starts showing the tab). Desktop activation focuses the row;
+   * on touch devices the actual opening tap owns focus so iOS can open its keyboard.
    */
   activate?: number;
   /** Publishes this row's field to the shell's tab, for the tap that opens it (see the registry). */
@@ -103,9 +103,9 @@ export function TerminalComposer({ onSend, activate, onField }: Props) {
     };
   }, []);
 
-  // Opening the tab activates the shell for the reader. Chrome raises its keyboard for this
-  // programmatic focus; iOS puts the caret in the row and the finger's next lift raises the
-  // keyboard (the listeners above), which is why the row stays tappable rather than inert.
+  // Opening the tab activates the shell for the reader. Desktop keeps automatic focus.
+  // On touch devices the panel-toggle's synchronous gesture handler owns the initial focus;
+  // other activation paths leave the field unfocused for the user's next ordinary tap.
   const activatedRef = useRef(0);
   useEffect(() => {
     const token = activate ?? 0;
