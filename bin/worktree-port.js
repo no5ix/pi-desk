@@ -152,7 +152,12 @@ function reserveEphemeralPort(host) {
  * The port to start on. `explicitPort` (or `PI_WEB_PORT`/`PORT`) is used as asked and an
  * occupied one fails loudly; with nothing requested, the scan starts at DEFAULT_PORT.
  */
-async function resolveServerPort({ env = process.env, explicitPort, host = "127.0.0.1" } = {}) {
+async function resolveServerPort({
+  env = process.env,
+  explicitPort,
+  host = "127.0.0.1",
+  startPort = DEFAULT_PORT,
+} = {}) {
   const envPort = asPort(env.PI_WEB_PORT) ?? asPort(env.PORT);
   const requested = explicitPort !== undefined ? asPort(String(explicitPort)) ?? String(explicitPort) : envPort;
 
@@ -168,12 +173,14 @@ async function resolveServerPort({ env = process.env, explicitPort, host = "127.
     return port;
   }
 
-  const candidates = getPortCandidates(DEFAULT_PORT);
+  const firstPort = Number(normalizePort(startPort));
+  if (firstPort === 0) return reserveEphemeralPort(host);
+  const candidates = getPortCandidates(firstPort);
   for (const candidate of candidates) {
     if (await canListen(candidate, host)) return String(candidate);
   }
 
-  throw new Error("No available Pi Web development port found from " + DEFAULT_PORT + " through " + MAX_PORT + ". Set PI_WEB_PORT to choose one explicitly.");
+  throw new Error("No available Pi Web development port found from " + firstPort + " through " + MAX_PORT + ". Set PI_WEB_PORT to choose one explicitly.");
 }
 
 module.exports = {
