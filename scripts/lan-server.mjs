@@ -12,6 +12,7 @@ import {
   gatewayShutdownToken,
   stopOwnedHostGateway,
   trackDevServerChild,
+  trackDevServerSupervisor,
   clearDevServerRecord,
   armDevServerRecordCleanup,
 } from "../bin/runtime.mjs";
@@ -157,10 +158,11 @@ try {
     authorize: () => true,
     onNextChild: (child) => {
       if (child?.pid) trackDevServerChild(root, child, { port: Number(publicPort), launcher: "lan-server.mjs" });
-      else clearDevServerRecord(root, process.env, process.pid);
+      else trackDevServerSupervisor(root, { port: Number(publicPort), launcher: "lan-server.mjs" });
     },
     log,
   });
+  trackDevServerSupervisor(root, { port: Number(publicPort), launcher: "lan-server.mjs" });
 } catch (error) {
   clearInterval(statusRefresh);
   fail(`could not start the LAN supervisor: ${error instanceof Error ? error.message : String(error)}`);

@@ -220,6 +220,18 @@ export function trackDevServerChild(cwd, child, info = {}, env = process.env) {
   }, env);
 }
 
+/** Record a persistent server supervisor even while its disposable Next.js child is asleep. */
+export function trackDevServerSupervisor(cwd, info = {}, env = process.env) {
+  writeDevServerRecord(cwd, {
+    launcherPid: process.pid,
+    pid: null,
+    port: info.port ?? null,
+    launcher: info.launcher ?? "lan-server.mjs",
+    supervisorOnly: true,
+    startedAt: Date.now(),
+  }, env);
+}
+
 export function armDevServerRecordCleanup(cwd, env = process.env) {
   process.on("exit", () => clearDevServerRecord(cwd, env, process.pid));
 }
@@ -1051,9 +1063,9 @@ export async function stopDevServer(options = {}) {
   const record = readDevServerRecord(cwd, env);
   if (!record) return { stopped: false, reason: "no dev-server record for this project" };
   const launcherPid = record.launcherPid;
-  const childPid = record.pid;
+  const childPid = Number.isInteger(record.pid) && record.pid > 0 ? record.pid : null;
   const launcherAlive = typeof launcherPid === "number" && pidAlive(launcherPid);
-  const childAlive = typeof childPid === "number" && pidAlive(childPid);
+  const childAlive = childPid !== null && pidAlive(childPid);
   if (!launcherAlive && !childAlive) {
     clearDevServerRecord(cwd, env);
     return { stopped: false, reason: "dev server already stopped; removed the stale record" };
@@ -1068,9 +1080,9 @@ export async function stopDevServer(options = {}) {
       // Raced with the launcher's own exit; the child check below decides.
     }
     if (await waitForPidDeath(launcherPid, graceMs)) {
-      if (childAlive && pidAlive(childPid)) await killNextChildTree(childPid, graceMs);
+      if (childAlive && childPid !== null && pidAlive(childPid)) await killNextChildTree(childPid, graceMs);
       clearDevServerRecord(cwd, env);
-      const stopped = !pidAlive(childPid);
+      const stopped = !pidAlive(launcherPid) && (childPid === null || !pidAlive(childPid));
       return { stopped, ...(stopped ? {} : { stillAlive: true }), pid: childPid, launcherPid };
     }
     try {
@@ -1079,10 +1091,14 @@ export async function stopDevServer(options = {}) {
       // Already gone.
     }
     await waitForPidDeath(launcherPid, 2_000);
-    if (pidAlive(childPid)) await killNextChildTree(childPid, graceMs);
+    if (childAlive && childPid !== null && pidAlive(childPid)) await killNextChildTree(childPid, graceMs);
     clearDevServerRecord(cwd, env);
-    const stopped = !pidAlive(launcherPid) && !pidAlive(childPid);
+    const stopped = !pidAlive(launcherPid) && (childPid === null || !pidAlive(childPid));
     return { stopped, ...(stopped ? {} : { stillAlive: true }), pid: childPid, launcherPid };
+  }
+  if (childPid === null) {
+    clearDevServerRecord(cwd, env);
+    return { stopped: false, reason: "dev server supervisor already stopped; removed the stale record" };
   }
   const childStopped = await killNextChildTree(childPid, graceMs);
   clearDevServerRecord(cwd, env);
