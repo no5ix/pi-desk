@@ -12924,7 +12924,7 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
 }
 
 /* The File Mode wrapper is flush with the header and closes its trailing edge. */
- .file-viewer-toolbar .file-viewer-mode-switch {
+.file-viewer-toolbar .file-viewer-mode-switch {
   --tab-plate: color-mix(in srgb, var(--text) var(--tab-plate-strength), transparent);
   --tab-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-hover), transparent);
   height: calc(var(--panel-header-h) - var(--hairline));
