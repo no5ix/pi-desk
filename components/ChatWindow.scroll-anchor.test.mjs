@@ -244,8 +244,9 @@ test("composer shrink only bypasses the hold while tail-follow owns the viewport
     source.indexOf("const releaseDeferredShrink"),
     source.indexOf("apply(composer.getBoundingClientRect().height)"),
   );
-  assert.match(composerEffect, /allowTailShrink: tailFollowAttachedRef\.current && !promptAnchorActiveRef\.current && !scrollAnchorRef.current/);
-  assert.match(releaseEffect, /allowTailShrink: tailFollowAttachedRef\.current && !promptAnchorActiveRef\.current && !scrollAnchorRef.current/);
+  const liveAnchorExpiry = /allowTailShrink: tailFollowAttachedRef\.current && !promptAnchorActiveRef\.current && \(!scrollAnchorRef\.current \|\| Date\.now\(\) > scrollAnchorRef\.current\.until\)/;
+  assert.match(composerEffect, liveAnchorExpiry);
+  assert.match(releaseEffect, liveAnchorExpiry);
 });
 
 test("tail resize synchronization preserves an active message anchor", () => {
