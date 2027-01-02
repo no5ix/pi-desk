@@ -17,9 +17,10 @@ interface ImagePreviewProps {
  *  a tap, and a tap on the image closes the overlay. */
 const SWIPE_MIN_PX = 40;
 /** A trackpad's momentum sends dozens of wheel events per gesture. Keep the gesture
- *  locked until its event stream has gone quiet, rather than timing from its first turn. */
+ *  locked until its event stream has gone quiet, rather than timing from its first turn.
+ *  A short quiet window absorbs momentum without making a deliberate next flick feel ignored. */
 const WHEEL_STEP_PX = 60;
-const WHEEL_GESTURE_END_MS = 500;
+const WHEEL_GESTURE_END_MS = 250;
 
 interface GalleryItem {
   src: string;
