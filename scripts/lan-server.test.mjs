@@ -13,6 +13,8 @@ test("the LAN scripts start Next through the launcher that marks the server as e
   assert.match(source, /PI_WEB_HOSTNAME: HOSTNAME/);
   assert.match(source, /HOSTNAME = "0\.0\.0\.0"/);
   assert.match(source, /ensureRuntime\(\{ cwd: root, ensureGateway: false \}\)/);
+  assert.match(source, /nextArgsFromCli = scriptArgs\.filter\(\(arg\) => arg !== "--no-runtime"\)/);
+  assert.match(source, /stripPortArguments\(nextArgsFromCli\)/);
   assert.match(source, /reservedGatewayPorts = new Set\(\[gatewayPort, gatewayNextPort\]\)/);
   assert.match(source, /startPort: lanStartPort/);
   assert.match(source, /stopOwnedHostGateway\(\{ cwd: root \}\)/);
