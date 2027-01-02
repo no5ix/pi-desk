@@ -152,7 +152,7 @@ function idleTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
     : DEFAULT_IDLE_TIMEOUT_MS;
 }
 
-/** `PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS`: the request-keyed ceiling on Next's uptime (`0` = never). */
+/** `PI_WEB_SERVER_ACTIVITY_TIMEOUT_MS` (legacy alias: `PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS`). */
 function activityTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
   const value = Number(env.PI_WEB_SERVER_ACTIVITY_TIMEOUT_MS ?? env.PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS);
   return Number.isFinite(value) && value >= 0 && value <= 2_147_483_647

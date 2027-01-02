@@ -219,6 +219,19 @@ async function withGateway(env, run) {
   }
 }
 
+test("shared server idle environment variables take precedence over gateway aliases", async () => {
+  await withGateway({
+    PI_WEB_SERVER_IDLE_TIMEOUT_MS: "4321",
+    PI_WEB_GATEWAY_IDLE_TIMEOUT_MS: "1234",
+    PI_WEB_SERVER_ACTIVITY_TIMEOUT_MS: "8765",
+    PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS: "2345",
+  }, async (gw) => {
+    const status = await gw.status();
+    assert.equal(status.idleTimeoutMs, 4321);
+    assert.equal(status.activityTimeoutMs, 8765);
+  });
+});
+
 test("the grace stops the Next.js this gateway started once nothing is in flight", async () => {
   await withGateway({ PI_WEB_GATEWAY_IDLE_TIMEOUT_MS: "1500", PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS: "0" }, async (gw) => {
     assert.match(await gw.request(), /stub-next/, "the gateway started its own Next.js and proxied the request");
