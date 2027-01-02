@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createTailFollowScheduler, syncChatTailToBottom } from "../lib/chat-tail-follow.ts";
 
@@ -24,14 +24,6 @@ function Fixture() {
   const streamAndResize = (count, height) => {
     setRows(current => [...current, ...Array.from({ length: count }, (_, i) => current.length + i)]);
     setComposerHeight(height);
-    schedulerRef.current.schedule(
-      generationRef.current,
-      token => mountedRef.current && token === generationRef.current && attachedRef.current,
-      () => {
-        const container = scrollRef.current;
-        if (container && attachedRef.current) container.scrollTop = container.scrollHeight;
-      },
-    );
   };
   const switchSession = () => {
     generationRef.current += 1;
@@ -39,6 +31,18 @@ function Fixture() {
     setSession(current => current === "session-a" ? "session-b" : "session-a");
     setRows(Array.from({ length: 18 }, (_, i) => i));
   };
+
+  // Schedule against committed DOM, not the pre-commit scrollHeight observed
+  // synchronously by the event handler. React may batch row and composer state;
+  // a frame requested before that commit can only land on the previous maximum.
+  useLayoutEffect(() => {
+    if (!mountedRef.current) return;
+    schedulerRef.current.schedule(
+      generationRef.current,
+      token => mountedRef.current && token === generationRef.current && attachedRef.current,
+      () => syncChatTailToBottom(scrollRef.current, attachedRef.current),
+    );
+  }, [rows, composerHeight, session]);
 
   useEffect(() => {
     const container = scrollRef.current;
