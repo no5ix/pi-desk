@@ -168,6 +168,7 @@ try {
   await previewAction.click();
   await frameOf(page, SCRIPTED_FENCE).waitFor({ state: "attached", timeout: 10000 });
   const scriptedFrameHandle = await frameOf(page, SCRIPTED_FENCE).first().elementHandle();
+  assert.ok(scriptedFrameHandle, "the scripted preview iframe is attached");
   const scriptedPage = await scriptedFrameHandle.contentFrame();
   assert.ok(scriptedPage, "the scripted preview has a frame context");
   await scriptedPage.waitForFunction(() => document.body.dataset.ran === "1", null, { timeout: 10000 });
