@@ -109,7 +109,7 @@ test("trackpad wheel gestures use momentum-aware gesture recognition instead of 
   assert.match(source, /WheelGestures\(\{[\s\S]*?preventWheelAction: "x"/);
   assert.match(source, /wheelGestures\.observe\(dialog\)/);
   assert.match(source, /wheelGestures\.on\("wheel", onWheelGesture\)/);
-  assert.match(source, /state\.isMomentum \|\| state\.isEnding/);
+  assert.match(source, /state\.isStart \|\| state\.isMomentum \|\| state\.isEnding/);
   assert.match(source, /state\.isStart/);
   assert.match(source, /state\.isEnding/);
   assert.match(source, /pendingWheelDirectionsRef\.current\.push\(direction\)/);
