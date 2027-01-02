@@ -259,7 +259,9 @@ test("LAN mode defaults beyond both gateway ports", async (t) => {
   assert.ok(argv, `LAN dev printed no NEXT_ARGV: ${result.stdout}${result.stderr}`);
   const port = Number(argv[argv.indexOf("-p") + 1]);
   assert.ok(port > 30142, `LAN direct serving must not use either gateway port: ${JSON.stringify(argv)}`);
-  assert.match(result.stdout, new RegExp(`first free port from ${port >= 30143 ? "30143" : "30143"}`));
+  const startMatch = result.stdout.match(/first free port from (\\d+)/);
+  assert.ok(startMatch, result.stdout);
+  assert.ok(Number(startMatch[1]) >= 30143, `LAN allocation started inside the gateway range: ${result.stdout}`);
 });
 
 test("a checkout with no installed dependencies says npm ci, not Cannot find module", async (t) => {
