@@ -665,7 +665,14 @@ export async function stopOwnedHostGateway({ cwd, env = process.env }) {
 
   if (!legacyPid) {
     if (status?.gateway !== "running") return { stopped: false, foreign: true, port };
-    if (status.cwd !== resolve(cwd)) {
+    // macOS commonly exposes temporary directories through /var while process.cwd()
+    // reports the canonical /private/var path. Compare canonical paths so an owned gateway
+    // is not mistaken for a foreign listener merely because one side used a symlink.
+    let statusCwd = status.cwd;
+    let expectedCwd = cwd;
+    try { statusCwd = realpathSync(status.cwd); } catch {}
+    try { expectedCwd = realpathSync(cwd); } catch { expectedCwd = resolve(cwd); }
+    if (statusCwd !== expectedCwd) {
       legacyPid = legacyGatewayPid(port, cwd);
       if (!legacyPid) {
         return {
