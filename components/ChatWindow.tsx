@@ -2278,7 +2278,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         painted: follow.height,
         deferred: deferredShrink,
         window: scrollWindow(),
-        allowTailShrink: tailFollowAttachedRef.current && !promptAnchorActiveRef.current && !scrollAnchorRef.current,
+        allowTailShrink: tailFollowAttachedRef.current && !promptAnchorActiveRef.current && (!scrollAnchorRef.current || Date.now() > scrollAnchorRef.current.until),
       });
       if (plan.kind === "defer") {
         // A detached reader can still sit inside the browser's clamp window. Hold the shrink so
@@ -2320,7 +2320,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         painted: follow.height,
         deferred: -1,
         window: scrollWindow(),
-        allowTailShrink: tailFollowAttachedRef.current && !promptAnchorActiveRef.current && !scrollAnchorRef.current,
+        allowTailShrink: tailFollowAttachedRef.current && !promptAnchorActiveRef.current && (!scrollAnchorRef.current || Date.now() > scrollAnchorRef.current.until),
       });
       if (plan.kind === "defer") {
         deferredShrink = plan.pending;
@@ -2365,10 +2365,14 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     const observer = typeof ResizeObserver === "undefined"
       ? null
       : new ResizeObserver(() => {
-          if (scrollAnchorRef.current) {
+          const anchor = scrollAnchorRef.current;
+          if (anchor && Date.now() <= anchor.until) {
             applyScrollAnchor(container);
             return;
           }
+          // Content-toggle anchors are intentionally short-lived. Clear an expired ref even
+          // when no later content resize arrived to run applyScrollAnchor's expiry check.
+          if (anchor) scrollAnchorRef.current = null;
           syncScrollToTail();
         });
     observer?.observe(content);
