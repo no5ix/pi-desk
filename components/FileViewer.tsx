@@ -316,14 +316,12 @@ interface FileData {
 }
 
 /** How long a revealed line keeps its flash: long enough to catch the eye mid-scroll. */
-const REVEAL_FLASH_MS = 1400;
 /**
  * How many frames a reveal keeps asking for its row. The panel opens with a
  * measurement pass and a long file lays its rows out over more than one frame, so the
  * frame after the file's read is not always the frame the row is on screen in. Bounded,
  * because a line the view will never render must not ask forever.
  */
-const REVEAL_RETRY_FRAMES = 30;
 /** The outline's column: the width the reader drags, the floor a drag cannot pass, and the
  *  share of the row it may take.
  *
@@ -349,8 +347,6 @@ const DISPLAY_MODE_LABEL_KEYS: Record<DisplayMode, string> = {
   diff: "i18n.diff",
   edit: "i18n.edit",
 };
-
-/** The glyph a tab draws for its mode. The keys are the modes, so the map is the type. */
 
 
 /** The route's reason, in the pack's words. Four refusals, four sentences. */
@@ -1411,11 +1407,6 @@ function TextFileViewer({
   /** Read by the machine's gates without re-creating the machine. */
   const untitledRef = useRef(untitled);
   const displayModeRef = useRef<DisplayMode>(requestedInitialDisplayMode);
-  /**
-   * This file's own fallback view, read by the mode's writer through a ref: the writer is a
-   * hook above the flags the fallback is derived from, and a writer that took the fallback in
-   * its dependency list would be re-created by every read and re-fire every effect that uses it.
-   */
   /**
    * The Diff pane's verdict: its right column **is this file**, and the reader can
    * type in it. Read by the save machine's gate and by the Cmd/S+S gesture exactly as
@@ -2649,11 +2640,8 @@ function TextFileViewer({
   const diffLoading = gitDiffLoading || (Boolean(diffSessionId) && sessionDiffLoading);
   const isDeletedDiff = hasDiff && activeDiff?.status === "deleted";
 
-  // The diff's two mode rules — demote when the diff answers "no change", restore the
-  // diff a caller asked for — sit **below** `effectiveDisplayMode`, because the view a
-  // demote lands on is decided from this file's list of views: the read view is switched
-  // reader staged the file, the agent committed it — answers a view the app shows, never
-  // the read view.
+  // The diff demote and restore rules sit below effectiveDisplayMode; the demote target
+  // is decided from the views available for this file.
 
   const viewerContent = data?.content ?? "";
   // The outline. It is a column of the panel, and with no record behind it it
@@ -2852,29 +2840,16 @@ function TextFileViewer({
   // file is loaded, and the switch keeps showing the fallback as active meanwhile. The
   // editor falls back the same way when the file has none of it.
 
-  /**
-   * The views this file has, in the order the header's File Mode menu draws them, and the
-   * view to fall back to when the asked one is not among them.
-   *
-   * The list is computed **here** because the mode below is decided from it, and the two
-   * diff effects under it are the mode's own rule. `displayModes` is the menu's list:
-   * view is switched off (2026-12, by request), so no file ever offers `Source` and no
-   * rule can land a tab in it. `fallbackDisplayMode` is what every "the asked view is
-   * gone" rule answers with — the diff that resolved to no change, the preview whose
-   * bytes have not all arrived, the buffer a binary file cannot open.
-   */
+  /** The views this file offers, in menu order, and the fallback when one is unavailable. */
   const fileViewModes: DisplayMode[] = untitled
-    // A buffer with no path: nothing to read as source, and no record to diff
-    // against. A Markdown buffer still has a rendered form — its words are the
+    // A buffer with no path has no file to diff against. A Markdown buffer still has
+    // a rendered form — its words are the
     // document — so Preview sits beside Edit, as it does for the .md file the
     // buffer becomes when it is saved.
     ? (hasPreview ? ["preview" as const, "edit" as const] : ["edit" as const])
     : isDeletedDiff
       ? ["diff"]
       : [
-          // key is not in the list at all, so the menu has no row for it and the tab has
-          // no way to ask for it. The renderer below stays exactly as it was — the switch
-          // is the flag, not a deletion.
           ...(hasPreview ? ["preview" as const] : []),
           // A comparison tab always offers Diff: its answer can be a patch, an
           // "identical" sentence, or a refusal, and all three are about the pair,
@@ -2884,14 +2859,10 @@ function TextFileViewer({
         ];
   const displayModes = fileViewModes;
   const fallbackDisplayMode = fallbackFileDisplayMode(displayModes);
-  // The mode's writer is a hook above the derived flags, so it reads this file's own
-  // fallback through a ref — the same shape the path and the shell writer use. A writer
-  // that named its fallback in the hook's dependency list would re-create the writer on
-  // every read and re-fire every effect that takes it.
   /**
    * The diff has answered "no change" — the predicate the demote effect writes into state,
    * asked here too so the render and the effect give the same view in the same frame. A
-   * tab whose diff disappeared must never fall through to the read view's renderer while
+   * tab whose diff disappeared must never fall through to the another renderer while
    * it waits for the effect.
    */
   // A changed-file row explicitly asks for Diff. Keep that requested view even if
@@ -3117,62 +3088,6 @@ function TextFileViewer({
    * when the tab already carries that line. A large file is read in chunks, so a
    * line past the loaded text asks for the rest once and lands when it arrives.
    */
-  const revealDoneRef = useRef<number | null>(null);
-  const revealChunkRef = useRef<number | null>(null);
-  const revealFlashRef = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (revealFlashRef.current !== null) window.clearTimeout(revealFlashRef.current);
-  }, []);
-  useEffect(() => {
-    if (!revealLine || revealLine < 1 || loading || data === null) return;
-    const request = revealToken ?? revealLine;
-    if (revealDoneRef.current === request) return;
-    // Monaco owns its own jump. The editor is created after this effect's first frame, and
-    // the widget's own reveal effect is the one gated on `ready`; firing the imperative
-    // handle from a frame the editor does not exist in spent the request and left the file
-    // open at its top — the search result that "just opens the file".
-    if (effectiveDisplayMode === "edit") return;
-    if (effectiveDisplayMode === "preview") {
-      // A line jump needs a view with line rows, and the read view is switched off: the
-      // jump moves to the buffer, whose editor reveals its own line (the early return
-      // above is Monaco's own jump), or to this file's next offered view.
-      updateDisplayMode(canEdit ? "edit" : fallbackDisplayMode);
-      return;
-    }
-    if (effectiveDisplayMode === "diff") return;
-    if (data.truncated && revealLine > data.content.split("\n").length) {
-      if (revealChunkRef.current === request) return;
-      revealChunkRef.current = request;
-      void fetchContent(filePath, { offset: data.nextOffset, reason: "page" });
-      return;
-    }
-    const line = revealLine;
-    let frame = 0;
-    let attempt = 0;
-    const apply = () => {
-      const node = contentRef.current?.querySelector<HTMLElement>(`[data-line-number="${line}"]`);
-      const box = node?.getBoundingClientRect();
-      if (!node || !box || box.height === 0 || box.width === 0) {
-        // The row is not in the DOM yet, or it has no box because the panel is still
-        // opening. A panel with no width has no scroll position to move to: the jump
-        // lands nowhere and stays there. Ask again on the next frames, and spend the
-        // request only once the row was really reached — a jump that gave up silently is
-        // the report that clicking a result opened the file and went nowhere.
-        if (attempt++ < REVEAL_RETRY_FRAMES) frame = window.requestAnimationFrame(apply);
-        return;
-      }
-      revealDoneRef.current = request;
-      node.scrollIntoView({ block: "center", behavior: "smooth" });
-      node.classList.add("is-revealed");
-      if (revealFlashRef.current !== null) window.clearTimeout(revealFlashRef.current);
-      revealFlashRef.current = window.setTimeout(() => {
-        node.classList.remove("is-revealed");
-        revealFlashRef.current = null;
-      }, REVEAL_FLASH_MS);
-    };
-    frame = window.requestAnimationFrame(apply);
-    return () => window.cancelAnimationFrame(frame);
-  }, [revealLine, revealToken, loading, data, effectiveDisplayMode, filePath, fetchContent, updateDisplayMode, canEdit, fallbackDisplayMode]);
   useEffect(() => {
     if (!scrollRestorePendingRef.current || loading) return;
     if (error && !isDeletedDiff) return;
@@ -3721,11 +3636,11 @@ function TextFileViewer({
               Markdown commands, the language, the indent) stay ahead of the cluster, because
               they change the file and not the view.
 
-              The four views are **one button** (2026-12, by request): the current view's glyph
+              The three views are **one button** (2026-12, by request): the current view's glyph
               and a caret, at the row's rightmost spot and wearing no plate, with no word painted
               — `File Mode` is its accessible name and the tooltip says "File view mode". The
               strip of four tabs took ~120px of a row that spends it
-              better on the controls in front of it, and four filled boxes read as four
+              better on the controls in front of it, and separate filled boxes read as separate
               controls. The list under the button holds the views this file has, and picking a
               row moves the button's glyph to that view. */}
           {displayModes.length > 1 && (
