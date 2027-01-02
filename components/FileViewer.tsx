@@ -14,8 +14,7 @@ import {
   trimTrailingWhitespace,
   type IndentSetting,
 } from "@/lib/editor/document-settings";
-import { languageForPath } from "@/lib/editor/language";
-import { isEditableExtension } from "@/lib/editor/language";
+import { isEditableExtension, languageForPath } from "@/lib/editor/language";
 import {
   baseFromStamp,
   createAutoSave,
