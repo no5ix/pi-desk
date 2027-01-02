@@ -14,7 +14,8 @@ const { checkNetworkExposure } = require("../bin/network-exposure-warning.js");
 const { keepAliveArgs } = require("../bin/keep-alive.js");
 const { readPortArgument, stripPortArguments, resolveServerPort, applyDevDistDir } = require("../bin/worktree-port.js");
 const { resolveNextBin } = require("../bin/next-launch.js");
-const { wireChildProcessLifecycle } = require("../bin/process-lifecycle.js");
+const { wireChildProcessLifecycle, spawnOwnedChildProcess } = require("../bin/process-lifecycle.js");
+const { getNextNodeArgs } = require("../bin/pi-web-node-args.js");
 const { applyDevEnvDefaults, applyServerMemoryEnv } = require("../bin/server-flags.js");
 const { planNextServerStdio, createNextLogWriter, attachNextLogTee, serverLogLaunchLine } = require("../bin/server-log.js");
 
@@ -141,7 +142,7 @@ function startNext() {
   // Same rule as every other launcher: the server's words are tee'd - to this launcher's
   // stdout/stderr and to `next-<checkout key>.log`. bin/server-log.js.
   const plan = planNextServerStdio({ log: serverLog, isTTY: Boolean(process.stdout.isTTY), env });
-  const child = spawn(process.execPath, [nextBin, mode, "-H", HOSTNAME, ...stripPortArguments(nextArgsFromCli), ...keepAlive, "-p", port], {
+  const child = spawnOwnedChildProcess(process.execPath, getNextNodeArgs(nextBin, [mode, "-H", HOSTNAME, ...stripPortArguments(nextArgsFromCli), ...keepAlive, "-p", port]), {
     cwd: root,
     stdio: plan.stdio,
     env: plan.env,
