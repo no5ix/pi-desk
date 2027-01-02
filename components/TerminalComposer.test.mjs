@@ -53,3 +53,17 @@ test("every locale names the row", async () => {
     }
   }
 });
+
+test("native long-press editing is never interrupted by composer touch handlers", () => {
+  assert.doesNotMatch(source, /addEventListener\(["'](?:pointerdown|touchstart|touchend|pointerup)["']/,
+    "the composer must not blur or refocus during the native long-press gesture");
+  assert.doesNotMatch(source, /\.blur\(\)/,
+    "the only composer blur is the separate virtual-keyboard-dismissal recovery path");
+  assert.match(source, /window\.visualViewport/, "keyboard recovery observes the virtual viewport");
+  assert.match(source, /keyboardWasOpenRef\.current &&[\s\S]*?!keyboardIsOpenNow/,
+    "only a keyboard that was open and has now closed triggers recovery");
+  assert.match(source, /viewport\.addEventListener\("resize", recoverFocusAfterKeyboardDismissal\)/);
+  assert.match(source, /viewport\.removeEventListener\("resize", recoverFocusAfterKeyboardDismissal\)/);
+  assert.match(source, /if \(!isTouchFocusDevice\(\)\) inputRef\.current\?\.focus\(\)/,
+    "mobile activation does not pre-focus the input outside the user's tap");
+});
