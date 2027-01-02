@@ -14,7 +14,7 @@ import { ArtifactTypeIcon, ARTIFACT_TYPE_LABEL } from "./ArtifactCard";
 import { HtmlPreviewErrorBar, formatPreviewErrors } from "./HtmlPreviewErrorBar";
 import { MarkdownBody } from "./MarkdownBody";
 import { CodeBlock, MermaidBlock } from "./MermaidBlock";
-import { FileViewModeIcon } from "./FileViewModeIcons";
+import { ArtifactSourceIcon, FileViewModeIcon } from "./FileViewModeIcons";
 
 export interface ArtifactViewProps {
   identifier: string;
@@ -203,7 +203,7 @@ export function ArtifactView({ identifier, title, versions, versionRequest, onFi
                     title={generating && !source ? t("i18n.previewAfterStreaming") : label}
                     onClick={() => setShowSource(source)}
                   >
-                    <FileViewModeIcon mode={source ? "source" : "preview"} />
+                    {source ? <ArtifactSourceIcon /> : <FileViewModeIcon mode="preview" />}
                     <span className="file-viewer-mode-label">{label}</span>
                   </button>
                 );
