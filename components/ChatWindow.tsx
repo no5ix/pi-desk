@@ -52,7 +52,6 @@ import { formatAttachmentSize } from "@/lib/chat-attachments";
 import type { ToolEntry } from "@/lib/tool-presets";
 import { rememberModelSettingsFocus, type SettingsSection } from "@/lib/settings-navigation";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
-import { createTailFollowScheduler } from "@/lib/chat-tail-follow";
 import {
   CHAT_COMPOSER_FOLLOW_TOLERANCE,
   CHAT_COMPOSER_SHRINK_RELEASE_MS,
@@ -2365,19 +2364,13 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   useLayoutEffect(() => {
     const content = messageContentRef.current;
     if (isEmptyNew || loading || pendingScrollRestore || !content) return;
-    const schedule = createTailFollowScheduler({
-      requestFrame: (callback) => requestAnimationFrame(callback),
-      cancelFrame: (frame) => cancelAnimationFrame(frame),
-      synchronize: syncScrollToTail,
-    });
+    // ResizeObserver runs after layout and before paint. Correct synchronously here so the
+    // browser never paints a newly enlarged transcript with the previous tail position.
     const observer = typeof ResizeObserver === "undefined"
       ? null
-      : new ResizeObserver(() => schedule.schedule());
+      : new ResizeObserver(() => syncScrollToTail());
     observer?.observe(content);
-    return () => {
-      observer?.disconnect();
-      schedule.dispose();
-    };
+    return () => observer?.disconnect();
   }, [isEmptyNew, loading, pendingScrollRestore, session?.id, syncScrollToTail]);
 
   // Two composers, and each owns its own draft. The conversation's card stays in the dock at
