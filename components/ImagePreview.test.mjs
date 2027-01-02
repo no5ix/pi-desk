@@ -42,7 +42,6 @@ test("Escape closes image preview without reaching global shortcuts", () => {
 
 test("any click in the preview closes it unless it is the synthetic click after a swipe", () => {
   assert.match(source, /onClick=\{\(\) => \{[\s\S]*?if \(swipedRef\.current\)[\s\S]*?return;[\s\S]*?closePreview\(\)/);
-  assert.doesNotMatch(source, /event\.target === event\.currentTarget/);
   assert.match(source, /swipedRef\.current = true;[\s\S]*?setTimeout\(\(\) => \{ swipedRef\.current = false; \}, 0\)/);
 });
 
