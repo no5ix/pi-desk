@@ -35,15 +35,6 @@ function fail(message) {
 }
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-// Retire this checkout's loopback gateway before choosing the direct LAN port. In particular,
-// doing this after port allocation would see the gateway on 30141 and incorrectly skip to 30142.
-try {
-  const gateway = await stopOwnedHostGateway({ cwd: root });
-  if (gateway.stopped) console.log(`[pi-web] stopped this checkout's host gateway on port ${String(gateway.port)} for direct LAN serving`);
-  else if (gateway.foreign) console.warn(`[pi-web] left port ${String(gateway.port)} untouched because its listener is not this checkout's gateway`);
-} catch (error) {
-  console.warn(`[pi-web] could not stop this checkout's host gateway: ${error instanceof Error ? error.message : String(error)}`);
-}
 const scriptArgs = process.argv.slice(3);
 const requestedPort = readPortArgument(scriptArgs, process.env);
 
@@ -52,6 +43,16 @@ try {
   nextBin = resolveNextBin(root);
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
+}
+
+// Retire this checkout's loopback gateway before choosing the direct LAN port. In particular,
+// doing this after port allocation would see the gateway on 30141 and incorrectly skip to 30142.
+try {
+  const gateway = await stopOwnedHostGateway({ cwd: root });
+  if (gateway.stopped) console.log(`[pi-web] stopped this checkout's host gateway on port ${String(gateway.port)} for direct LAN serving`);
+  else if (gateway.foreign) console.warn(`[pi-web] left port ${String(gateway.port)} untouched because its listener is not this checkout's gateway`);
+} catch (error) {
+  console.warn(`[pi-web] could not stop this checkout's host gateway: ${error instanceof Error ? error.message : String(error)}`);
 }
 
 let port;
