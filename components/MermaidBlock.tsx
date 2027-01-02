@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { SyntaxHighlighter } from "@/lib/syntax-highlighting";
 import { calmCodeTheme, markdownCodeTheme } from "@/lib/code-theme";
 import { useTheme } from "@/hooks/useTheme";
