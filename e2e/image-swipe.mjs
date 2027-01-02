@@ -226,24 +226,28 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
     const y = Math.round(box.y + box.height / 2);
     await page.mouse.move(box.x + box.width / 2, y);
 
-    // A trackpad-style gesture arrives as a stream of deltas. The recognizer
-    // consumes the decaying momentum as part of the same gesture and turns once.
-    await page.evaluate(async () => {
-      const dialog = document.querySelector(".image-preview-dialog");
-      for (const deltaX of [120, 96, 77, 61, 49, 39, 31, 25, 20, 16, 13, 10, 8, 6]) {
-        dialog.dispatchEvent(new WheelEvent("wheel", { deltaX, bubbles: true, cancelable: true }));
-        await new Promise((resolve) => setTimeout(resolve, 8));
-      }
-    });
-    // A fresh physical gesture starts before the old momentum stream ends. The recognizer
-    // must cancel the inertial phase and preserve the new gesture during the first slide.
-    await page.evaluate(async () => {
-      const dialog = document.querySelector(".image-preview-dialog");
-      for (const deltaX of [140, 112, 90, 72, 58, 46, 37, 29, 23, 18, 14, 11, 9, 7]) {
-        dialog.dispatchEvent(new WheelEvent("wheel", { deltaX, bubbles: true, cancelable: true }));
-        await new Promise((resolve) => setTimeout(resolve, 8));
-      }
-    });
+    // A trackpad reports finger-driven input separately from inertial momentum.
+    // Synthetic WheelEvents do not carry that browser-specific field by default, so
+    // define it explicitly: the first event is physical input, subsequent events are
+    // momentum. This lets the E2E exercise the exact cancellation boundary.
+    const dispatchTrackpadGesture = async (deltas) => {
+      await page.evaluate(async (values) => {
+        const dialog = document.querySelector(".image-preview-dialog");
+        for (let i = 0; i < values.length; i += 1) {
+          const event = new WheelEvent("wheel", {
+            deltaX: values[i], bubbles: true, cancelable: true,
+          });
+          Object.defineProperty(event, "momentum", { value: i > 0 });
+          dialog.dispatchEvent(event);
+          await new Promise((resolve) => setTimeout(resolve, 8));
+        }
+      }, deltas);
+    };
+    // The first physical flick turns immediately; its inertial tail must not turn again.
+    await dispatchTrackpadGesture([120, 96, 77, 61, 49, 39, 31, 25, 20, 16, 13, 10, 8, 6]);
+    // A second physical flick interrupts that momentum and must be retained while the
+    // first slide is animating.
+    await dispatchTrackpadGesture([140, 112, 90, 72, 58, 46, 37, 29, 23, 18, 14, 11, 9, 7]);
     await page.waitForTimeout(900);
     const secondGesture = await page.evaluate(read);
     assert.equal(secondGesture.label, "3 / 3", `a second physical gesture turns the next page (${secondGesture.label})`);
@@ -274,11 +278,9 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
     assert.equal((await page.evaluate(read)).label, "3 / 3", `${name}: and backwards`);
 
     // A new physical flick during the current slide animation is queued, not lost.
-    await page.mouse.wheel(120, 0);
+    await dispatchTrackpadGesture([120, 80, 50, 30]);
     await page.waitForTimeout(80);
-    await page.mouse.wheel(35, 0);
-    await page.waitForTimeout(80);
-    await page.mouse.wheel(120, 0);
+    await dispatchTrackpadGesture([120, 80, 50, 30]);
     await page.waitForTimeout(560);
     assert.equal((await page.evaluate(read)).label, "2 / 3", `${name}: a second flick during animation is preserved`);
 
