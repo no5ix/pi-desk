@@ -11,6 +11,8 @@ import {
   runtimeLaunchLine,
   gatewayShutdownToken,
   stopOwnedHostGateway,
+  readDevServerRecord,
+  stopDevServer,
   trackDevServerChild,
   trackDevServerSupervisor,
   clearDevServerRecord,
@@ -61,6 +63,18 @@ const configuredPort = (value, fallback) => {
 };
 const publicStartPort = configuredPort(process.env.PI_WEB_GATEWAY_PORT, 30141);
 process.env.PI_WEB_GATEWAY_SHUTDOWN_TOKEN = gatewayShutdownToken(root, process.env);
+
+// Stop a previous direct-LAN launcher from older releases as well as a gateway-owned listener.
+try {
+  const previousDev = readDevServerRecord(root, process.env);
+  if (previousDev?.launcher === "lan-server.mjs") {
+    const stopped = await stopDevServer({ cwd: root });
+    if (stopped.refused || stopped.stillAlive) fail(stopped.reason ?? "could not stop the previous LAN server safely");
+    if (stopped.stopped) console.log("[pi-web] stopped this checkout's previous LAN supervisor/server");
+  }
+} catch (error) {
+  fail(`could not stop this checkout's previous LAN server safely: ${error instanceof Error ? error.message : String(error)}`);
+}
 
 // Retire only this checkout's old loopback gateway before binding the public LAN listener.
 try {
