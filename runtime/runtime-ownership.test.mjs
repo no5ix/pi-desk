@@ -359,7 +359,7 @@ test("ensureGateway controls only the gateway and never stops the adopted Pi SDK
   await new Promise((resolve, reject) => { probe.once("error", reject); probe.listen(0, "127.0.0.1", resolve); });
   const gatewayPort = probe.address().port;
   await new Promise((resolve) => probe.close(resolve));
-  const env = { ...runtimeEnv(agentDir, projectRoot), PI_WEB_GATEWAY_PORT: String(gatewayPort) };
+  const env = { ...runtimeEnv(agentDir, projectRoot), PI_WEB_GATEWAY_PORT: String(gatewayPort), PI_WEB_DISABLE_TAILSCALE_SERVE: "1" };
   const before = await startRuntime(env);
   const isOpen = () => new Promise((resolve) => {
     const socket = connect({ host: "127.0.0.1", port: gatewayPort });
