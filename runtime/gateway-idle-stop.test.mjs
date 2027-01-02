@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, createServer } from "node:net";
 import { fileURLToPath } from "node:url";
+import { stopOwnedHostGateway } from "../bin/runtime.mjs";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
@@ -332,9 +333,11 @@ test("a local shutdown request closes the gateway and its owned Next.js without 
     const status = await gw.status();
     assert.equal(status.cwd, gw.dir, "the status identifies the checkout that owns this gateway");
 
-    const response = await gw.shutdown();
-    assert.match(response, /202 Accepted/);
-    assert.match(response, /"stopping":true/);
+    const result = await stopOwnedHostGateway({
+      cwd: gw.dir,
+      env: { ...process.env, PI_WEB_GATEWAY_PORT: String(gw.port) },
+    });
+    assert.equal(result.stopped, true, "the launcher helper receives the shutdown acknowledgement and waits for the gateway to exit");
 
     const deadline = Date.now() + 10_000;
     while (Date.now() < deadline && await portOpen(gw.port)) await sleep(50);
