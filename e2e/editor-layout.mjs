@@ -92,7 +92,7 @@ export async function checkEditorLayout(page, markdownFile) {
   console.log(`${label}: boxes ${JSON.stringify(boxes)}`);
 
   // The outline is a guest: it takes its width when the row can pay, and never more than 45%
-  // of it. Its floor is the header's mode strip (`Source / Preview / Diff / Edit`, measured in
+  // of it. Its floor is the header's File Mode control (Preview / Diff / Edit, measured in
   // components/FileViewer.tsx) and the cap is raised to that floor, so the binding limit is the
   // larger of the two — a cap under the minimum is not a minimum.
   if (boxes.outline && boxes.outline.w > 0) {
