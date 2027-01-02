@@ -122,6 +122,7 @@ async function withGateway(env, run) {
     env: {
       ...process.env,
       PI_WEB_GATEWAY_NEXT_MODE: "dev",
+      PI_WEB_GATEWAY_SHUTDOWN_TOKEN: "test-gateway-shutdown-token",
       PI_WEB_GATEWAY_NEXT_PORT: String(nextPort),
       PI_WEB_DISABLE_TAILSCALE_SERVE: "1",
       ...env,
@@ -318,12 +319,24 @@ test("a run in progress defers the stop instead of cutting the page's streams", 
 });
 
 
+test("gateway shutdown rejects a loopback request without the shutdown credential", async () => {
+  await withGateway({ PI_WEB_GATEWAY_IDLE_TIMEOUT_MS: "60000", PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS: "60000" }, async (gw) => {
+    const probe = client(gw.port);
+    probe.send("POST /__gateway/shutdown HTTP/1.1\\r\\nHost: 127.0.0.1:" + String(gw.port) + "\\r\\nConnection: close\\r\\n\\r\\n");
+    const deadline = Date.now() + 2_000;
+    while (Date.now() < deadline && !probe.text().includes("403")) await sleep(20);
+    assert.match(probe.text(), /403 Forbidden/);
+    assert.equal(await portOpen(gw.port), true, "an unauthenticated local request cannot stop the gateway");
+    probe.end();
+  });
+});
+
 test("a local shutdown request is acknowledged before an idle gateway closes", async () => {
   await withGateway({ PI_WEB_GATEWAY_IDLE_TIMEOUT_MS: "60000", PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS: "60000" }, async (gw) => {
     assert.equal(await gw.portOpen(), false, "Next.js has not been started");
     const result = await stopOwnedHostGateway({
       cwd: gw.dir,
-      env: { ...process.env, PI_WEB_GATEWAY_PORT: String(gw.port) },
+      env: { ...process.env, PI_WEB_GATEWAY_PORT: String(gw.port), PI_WEB_GATEWAY_SHUTDOWN_TOKEN: "test-gateway-shutdown-token" },
     });
     assert.equal(result.stopped, true, "the helper receives the acknowledgement even when shutdown has no Next child to wait for");
     assert.equal(await portOpen(gw.port), false, "the idle gateway releases its listener");
