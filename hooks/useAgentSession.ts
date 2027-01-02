@@ -1340,6 +1340,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     previousScrollTopRef.current = container.scrollTop;
   }, []);
 
+  // Resize-driven tail correction uses the browser's completed layout, not a predicted spacer
+  // height. Keep this in the session hook so programmatic writes also advance the previous-scroll
+  // baseline used to distinguish user scrolling from automatic layout changes.
+  const syncScrollToTail = useCallback(() => {
+    const container = scrollContainerRef.current;
+    if (
+      !container
+      || !isNearBottomRef.current
+      || promptAnchorActiveRef.current
+      || pendingScrollToUserRef.current
+    ) return;
+    const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+    container.scrollTop = maxScrollTop;
+    previousScrollTopRef.current = container.scrollTop;
+  }, []);
+
   // ── Render-phase session-switch bookkeeping ──
   // Save the departing session's scroll position now, while the DOM still
   // shows it: the message list is emptied in this same commit and the browser
@@ -6279,7 +6295,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     cancelEdit: editEntryId ? cancelEdit : undefined,
     setNoticePaused: setPausedNoticeId,
     handleToolPresetChange, handleChatAccessRebuilt, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadTools, loadSlashCommands, setActiveLeafId, setData, setMessages, loadContext,
-    scrollToBottom, scrollUserMsgToTop, scrollToMessage,
+    scrollToBottom, syncScrollToTail, scrollUserMsgToTop, scrollToMessage,
     dispatch, setAgentRunning, setForkingEntryId,
     bashRunning, pendingBash, summarizationRetry, automation, handleSetAutomation,
     // Subscriptions
