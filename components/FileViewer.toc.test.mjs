@@ -156,7 +156,7 @@ await test("the outline's width is dragged, and capped to the row's share", () =
   assert.match(viewer, /data-resize-handle="file-toc"/, "the separator names the column");
   assert.match(viewer, /aria-controls="file-toc"/, "and points a keyboard reader at it");
   assert.match(viewer, /const TOC_MAX_ROW_SHARE = 0\.45;/, "the drag's cap is the layout's share");
-  // The floor is not a number chosen: it is the header's own Source / Preview / Diff / Edit
+  // The floor is not a number chosen: it is the header's own Preview / Diff / Edit
   // strip, measured, so the outline narrows to exactly the narrowest row the file's header can
   // be (2026-12, by request). A file with one view has no strip, and the fallback is the sheet's.
   assert.match(viewer, /ref=\{modeStripRef\} className="file-viewer-mode-switch"/, "the strip is the element that is measured");
