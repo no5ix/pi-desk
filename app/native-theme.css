@@ -15288,6 +15288,44 @@ html.native-desktop :is(
   opacity: 0.5;
   cursor: default;
 }
+/* The round actions ARRIVE, they do not sit there from the row's first frame. The band opens on
+ * the prepare row's own curve (composer-prepare-row): the track unfolds and the pill fades with
+ * it, and send-now, edit and × then grow into their plates outward from the pill — a fade, a
+ * small rise, a scale up to the full 26px disc. Popping three solid plates onto the band at full
+ * size, beside a pill that fades, read as three hard cuts. The delays count from the row's last
+ * child, so the order rises left to right in both shapes of the row, with the edit button and
+ * without it. A row that joins an already-open band (a second prompt queued, the optimistic
+ * Creating card replaced by the real one) mounts under the open band's `is-open`, so the same
+ * rules run at that row's mount. `backwards` holds each plate at its `from` state through its
+ * delay — no glyph ever paints where its plate has not arrived, and nothing is left applied
+ * after the run: the resting button is the declared one. */
+.composer-prepare-row.is-open .send-later-pending-row > .composer-send-later-action {
+  animation: send-later-action-in calc(var(--dur-prepare-row) * 0.7) var(--ease-native) backwards;
+}
+.composer-prepare-row.is-open .send-later-pending-row > .composer-send-later-action:nth-last-child(3) {
+  animation-delay: 90ms;
+}
+.composer-prepare-row.is-open .send-later-pending-row > .composer-send-later-action:nth-last-child(2) {
+  animation-delay: 130ms;
+}
+.composer-prepare-row.is-open .send-later-pending-row > .composer-send-later-action:nth-last-child(1) {
+  animation-delay: 170ms;
+}
+@keyframes send-later-action-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.55);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-prepare-row.is-open .send-later-pending-row > .composer-send-later-action {
+    animation: none;
+  }
+}
 /* The moment's field, opened under the waiting row's pill. It is the composer's own field with a
  * width of its own: the row lives in a column aligned to the reader's side, and the field's input
  * is 100% of whatever box it is given, so an unset width is a field as wide as the prompt's bubble. */
