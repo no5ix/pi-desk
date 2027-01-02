@@ -218,8 +218,10 @@ export class Scheduler {
     // its prompt-admission queue preserves submission order while Pi handles the active run.
     // Other targeted task types retain the conversation-wide exclusion.
     if (!isSendLaterTask(task) && task.targetSessionId && this.hasLiveTargetRun(task.targetSessionId)) return;
-    // Over the cap: leave the slot unclaimed so a later tick picks it up.
-    if (this.active.size >= MAX_CONCURRENT_RUNS) return;
+    // Send Later runs end at prompt admission, not assistant completion. They are delivery
+    // operations rather than model-run slots, so unrelated long-running scheduled jobs must
+    // not prevent an expired Send Later from being submitted.
+    if (!isSendLaterTask(task) && this.active.size >= MAX_CONCURRENT_RUNS) return;
     // Snapshot this task's run IDs after the preflight checks. If a manual run of the same
     // task wins between this point and begin(), its new record distinguishes that race from
     // a different task merely holding the same target conversation.
