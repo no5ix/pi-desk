@@ -88,7 +88,8 @@ export function TerminalComposer({ onSend, activate, onField }: Props) {
       if (
         keyboardWasOpenRef.current &&
         !keyboardIsOpenNow &&
-        inputRef.current?.ownerDocument.activeElement === inputRef.current
+        inputRef.current &&
+        inputRef.current.ownerDocument.activeElement === inputRef.current
       ) {
         inputRef.current.blur();
       }
