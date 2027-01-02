@@ -71,8 +71,7 @@ test("TextFileViewer snapshots and restores lightweight tab state", () => {
   // what the next open reads: a mode the shell picked by default must not come back dressed
   // up as the reader's choice.
   assert.match(block, /displayModePicked: initialDisplayModePicked,/);
-  // The writer is the gate: it writes the view it accepted (never a switched-off one) into
-  // the snapshot the shell's record is built from.
+  // The writer persists the supported view accepted by the viewer into the shell record.
   assert.match(block, /viewerStateRef\.current\.displayMode = next;/);
   assert.match(block, /viewerStateRef\.current\.wrapLines = next/);
   assert.match(block, /viewerStateRef\.current\.scrollTop = event\.currentTarget\.scrollTop/);
@@ -108,7 +107,7 @@ test("TextFileViewer moves to the file's next view while the preview is unavaila
   // A truncated (not fully loaded) file has no preview, so a preview default
   // must not paint a partial document or leave both switch buttons inactive.
   // A CSV/TSV table previews from its first chunk; DelimitedTable marks it incomplete.
-  // The target is the file's own next view, not the read view, which is switched off.
+  // The target is the file's next supported view.
   assert.match(block, /const hasPreview = isDelimitedTable \|\| \(!data\?\.truncated && \(isHtml \|\| isMarkdown\)\);/);
   assert.match(block, /displayMode === "preview" && !hasPreview\s*\?\s*fallbackDisplayMode/);
 });
