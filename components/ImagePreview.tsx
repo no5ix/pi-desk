@@ -20,7 +20,9 @@ const SWIPE_MIN_PX = 40;
  *  locked until that stream has been quiet briefly, so a later deliberate swipe works
  *  without allowing the momentum tail to turn another page. */
 const WHEEL_STEP_PX = 60;
-const WHEEL_GESTURE_END_MS = 180;
+const WHEEL_GESTURE_END_MS = 500;
+const WHEEL_RESTART_MIN_PX = 45;
+const WHEEL_RESTART_FACTOR = 1.8;
 
 interface GalleryItem {
   src: string;
@@ -40,7 +42,7 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
   const [gallery, setGallery] = useState<GalleryItem[]>([{ src, alt }]);
   const swipeRef = useRef<{ x: number; y: number; id: number; target: HTMLImageElement } | null>(null);
   const swipedRef = useRef(false);
-  const wheelRef = useRef({ acc: 0, lastEventAt: 0, locked: false });
+  const wheelRef = useRef({ acc: 0, lastEventAt: 0, lastDeltaX: 0, locked: false });
   const [transitionDirection, setTransitionDirection] = useState<-1 | 0 | 1>(0);
   const isAnimatingRef = useRef(false);
   const transitionTimerRef = useRef<number | null>(null);
@@ -92,7 +94,7 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
     transitionTimerRef.current = null;
     isAnimatingRef.current = false;
     setTransitionDirection(0);
-    wheelRef.current = { acc: 0, lastEventAt: 0, locked: false };
+    wheelRef.current = { acc: 0, lastEventAt: 0, lastDeltaX: 0, locked: false };
     setGallery(collectGallery());
     setOpen(true);
   };
@@ -152,8 +154,20 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
       const wheel = wheelRef.current;
 
       if (wheel.locked) {
-        if (now - wheel.lastEventAt < WHEEL_GESTURE_END_MS) {
+        const quietFor = now - wheel.lastEventAt;
+        const magnitude = Math.abs(event.deltaX);
+        const previousMagnitude = Math.abs(wheel.lastDeltaX);
+        const reversed = Math.sign(event.deltaX) !== Math.sign(wheel.lastDeltaX)
+          && magnitude >= WHEEL_RESTART_MIN_PX;
+        const accelerated = magnitude >= WHEEL_RESTART_MIN_PX
+          && magnitude >= previousMagnitude * WHEEL_RESTART_FACTOR;
+
+        // Momentum normally decays. A clear acceleration or direction reversal
+        // identifies a fresh physical swipe even if WebKit keeps the wheel stream
+        // alive longer than the quiet timeout.
+        if (quietFor < WHEEL_GESTURE_END_MS && !reversed && !accelerated) {
           wheel.lastEventAt = now;
+          wheel.lastDeltaX = event.deltaX;
           return;
         }
         wheel.acc = 0;
@@ -162,6 +176,7 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
         wheel.acc = 0;
       }
       wheel.lastEventAt = now;
+      wheel.lastDeltaX = event.deltaX;
 
       // Do not let a gesture that began during another navigation source fire late.
       if (isAnimatingRef.current) {
@@ -234,15 +249,6 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
     if (swipeRef.current?.id === event.pointerId) swipeRef.current = null;
   };
 
-  const onImageClick = () => {
-    // A swipe ends on the image too: only a press that stayed where it was is a tap.
-    if (swipedRef.current) {
-      swipedRef.current = false;
-      return;
-    }
-    closePreview();
-  };
-
   const onKeyDown = (event: React.KeyboardEvent<HTMLDialogElement>) => {
     if (isImeComposing(event)) return;
     // Escape belongs to this overlay: it is answered here, and stopped, so the app's
@@ -310,8 +316,14 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerCancel}
           onLostPointerCapture={onPointerCancel}
-          onClick={(event) => {
-            if (event.target === event.currentTarget) closePreview();
+          onClick={() => {
+            // Any click in the open preview dismisses it. The synthetic click after
+            // a completed touch swipe belongs to that gesture, not to dismissal.
+            if (swipedRef.current) {
+              swipedRef.current = false;
+              return;
+            }
+            closePreview();
           }}
         >
           <div className="image-preview-stage">
@@ -337,7 +349,6 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
                   data-image-preview-current
                   src={current.src}
                   alt={current.alt}
-                  onClick={onImageClick}
                   draggable={false}
                 />
               </div>
