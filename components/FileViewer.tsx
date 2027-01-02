@@ -2662,18 +2662,18 @@ function TextFileViewer({
   // read a file, so it never takes more than the sheet's 45% share.
   const tocWidthRef = useRef(TOC_DEFAULT_WIDTH);
   /** The header's mode strip, measured for the outline's floor (see `TOC_MIN_WIDTH`). The
-   *  strip is conditional markup — a file with a single view has none — so the measurement
+   *  menu is conditional markup — a file with a single view has none — so the measurement
    *  answers 0 and the fallback takes over. */
-  const modeStripRef = useRef<HTMLDivElement | null>(null);
+  const modeMenuRef = useRef<HTMLDivElement | null>(null);
   const [tocMinWidth, setTocMinWidth] = useState(TOC_MIN_WIDTH);
   const measureTocFloor = useCallback(() => {
-    const strip = modeStripRef.current;
-    // The floor is the **whole strip**: every tab's drawn width added up, not the switch's
+    const strip = modeMenuRef.current;
+    // The floor is the **whole menu button**: its drawn width, not the switch's
     // own box, and one pixel under that sum (2026-12, by request). A box measured through
-    // the header's pressure answered less than the four buttons it draws, and rounding down
+    // the header's pressure answered less than the menu button's width, and rounding down
     // left the outline a fraction under the row it may not be narrower than. The sum is
     // exactly the buttons' width; `ceil` keeps the floor from landing under it, and the
-    // pixel comes off so the column rests a hair inside the strip rather than a hair past it.
+    // pixel comes off so the column rests a hair inside the button rather than a hair past it.
     const measured = strip
       ? Math.max(0, Math.ceil([...strip.children].reduce((sum, tab) => sum + tab.getBoundingClientRect().width, 0)) - 1)
       : 0;
@@ -2717,7 +2717,7 @@ function TextFileViewer({
       reclampTocWidth();
     });
     const row = viewerRowRef.current;
-    const strip = modeStripRef.current;
+    const strip = modeMenuRef.current;
     if (row) observer.observe(row);
     if (strip) observer.observe(strip);
     return () => observer.disconnect();
@@ -3497,8 +3497,8 @@ function TextFileViewer({
           {/* The diff's layout (Split / Unified) is not this row's news: it is the app's
               one display mode for every diff, and the control that owns it is Settings —
               a row of this file's header changing every other diff in the app was a
-              control whose reach the row never showed. The strip's four tabs are the row's
-              own choice, so they are the row's controls. */}
+              control whose reach the row never showed. The File Mode menu is the row's
+              own choice, so it is the row's control. */}
           {/* A file the agent changed and the working tree also changed: both
               records exist, so the diff view says which one it shows and swaps.
               The row names the record the press **takes you to**, so it reads
@@ -3634,7 +3634,7 @@ function TextFileViewer({
               controls. The list under the button holds the views this file has, and picking a
               row moves the button's glyph to that view. */}
           {displayModes.length > 1 && (
-            <div ref={modeStripRef} className="file-viewer-mode-switch">
+            <div ref={modeMenuRef} className="file-viewer-mode-switch">
               <FileViewModeMenu
                 modes={displayModes.map((mode) => ({
                   mode,
