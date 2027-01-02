@@ -100,6 +100,7 @@ test("the shell resolves files to Preview or Edit without a Source mode", () => 
   assert.match(block, /const canEdit = !compareWith/);
   assert.match(block, /displayMode === "edit" && !canEdit\s*\?\s*fallbackDisplayMode/);
   assert.match(block, /displayMode === "preview" && !hasPreview\s*\?\s*fallbackDisplayMode/);
+  assert.match(block, /if \(effectiveDisplayMode !== "preview" \|\| !canEdit\) return;\s*updateDisplayMode\("edit"\)/);
 });
 
 test("TextFileViewer moves to the file's next view while the preview is unavailable", () => {
