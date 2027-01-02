@@ -219,7 +219,7 @@ test("dev:lan keeps its public port alive and proxies to an on-demand loopback N
     t.skip("ports 30141 or 30142 are already occupied"); return;
   }
   t.after(async () => { await new Promise((resolve) => first.close(resolve)); await new Promise((resolve) => second.close(resolve)); });
-  const env = { ...process.env, PI_WEB_ALLOW_UNAUTHENTICATED: "1", PI_WEB_GATEWAY_PORT: "30143", PI_TEST_NEXT_LISTEN: "1", PI_WEB_NEXT_LOG: path.join(dir, "next-server.log") };
+  const env = { ...process.env, PI_WEB_ALLOW_UNAUTHENTICATED: "1", PI_WEB_GATEWAY_PORT: "30143", PI_TEST_NEXT_LISTEN: "1", PI_WEB_DISABLE_TAILSCALE_SERVE: "1", PI_RUNTIME_STATE_DIR: path.join(dir, "runtime-state"), PI_WEB_NEXT_LOG: path.join(dir, "next-server.log") };
   const child = spawn(process.execPath, ["scripts/lan-server.mjs", "dev", "--port", "30168", "--no-runtime"], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
   t.after(() => stopChild(child));
   const started = await waitForOutput(child, /LAN dev supervisor listening on 0\.0\.0\.0:30168/);
@@ -248,7 +248,7 @@ test("dev:lan retires this checkout's previous gateway before starting the LAN s
   });
   await new Promise((resolve, reject) => { gateway.once("error", reject); gateway.listen(30143, "127.0.0.1", resolve); });
   t.after(async () => { if (gateway.listening) await new Promise((resolve) => gateway.close(resolve)); });
-  const env = { ...process.env, PI_WEB_ALLOW_UNAUTHENTICATED: "1", PI_WEB_GATEWAY_PORT: "30143", PI_WEB_GATEWAY_SHUTDOWN_TOKEN: "lan-integration-token", PI_TEST_NEXT_LISTEN: "1", PI_WEB_NEXT_LOG: path.join(dir, "next-server.log") };
+  const env = { ...process.env, PI_WEB_ALLOW_UNAUTHENTICATED: "1", PI_WEB_GATEWAY_PORT: "30143", PI_WEB_GATEWAY_SHUTDOWN_TOKEN: "lan-integration-token", PI_TEST_NEXT_LISTEN: "1", PI_WEB_DISABLE_TAILSCALE_SERVE: "1", PI_RUNTIME_STATE_DIR: path.join(dir, "runtime-state"), PI_WEB_NEXT_LOG: path.join(dir, "next-server.log") };
   const child = spawn(process.execPath, ["scripts/lan-server.mjs", "dev", "--port", "30168", "--no-runtime"], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
   t.after(() => stopChild(child));
   const started = await waitForOutput(child, /LAN dev supervisor listening on 0\.0\.0\.0:30168/);
@@ -358,6 +358,8 @@ test("LAN dev and start preserve the public port while Next runs privately on lo
     ...process.env,
     PI_WEB_ALLOW_UNAUTHENTICATED: "1",
     PI_TEST_NEXT_LISTEN: "1",
+    PI_WEB_DISABLE_TAILSCALE_SERVE: "1",
+    PI_RUNTIME_STATE_DIR: path.join(dir, "runtime-state"),
     PI_WEB_NEXT_LOG: path.join(dir, "next-server.log"),
   };
 
@@ -389,6 +391,8 @@ test("LAN mode keeps the default Tailscale-facing port while Next runs on a priv
     PI_WEB_ALLOW_UNAUTHENTICATED: "1",
     PI_WEB_GATEWAY_PORT: "30141",
     PI_TEST_NEXT_LISTEN: "1",
+    PI_WEB_DISABLE_TAILSCALE_SERVE: "1",
+    PI_RUNTIME_STATE_DIR: path.join(dir, "runtime-state"),
   };
   for (const key of Object.keys(env)) {
     if (key.toLowerCase().startsWith("npm_config_")) delete env[key];

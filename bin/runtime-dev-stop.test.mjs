@@ -11,6 +11,7 @@ import {
   readDevServerRecord,
   stopDevServer,
   writeDevServerRecord,
+  gatewayShutdownToken,
 } from "./runtime.mjs";
 
 const POSIX = process.platform !== "win32";
