@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef, useCallback, useMemo, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useState, useRef, useCallback, useMemo, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import {
   DOCX_PREVIEW_MAX_BYTES,
@@ -52,6 +52,30 @@ interface FileData {
   nextOffset: number;
   truncated: boolean;
 }
+
+const FILE_CODE_STYLE: CSSProperties = {
+  fontFamily: "var(--font-mono)",
+  fontSize: 13,
+  lineHeight: 1.6,
+};
+
+const FILE_LINE_NUMBER_STYLE: CSSProperties = {
+  width: 48,
+  minWidth: 48,
+  padding: "0 10px",
+  textAlign: "right",
+  color: "var(--text-dim)",
+  background: "var(--bg-panel)",
+  borderRight: "var(--hairline) solid var(--border)",
+  fontFamily: "var(--font-mono)",
+  fontSize: 11,
+  fontStyle: "normal",
+  fontVariantNumeric: "tabular-nums",
+  lineHeight: "20.8px",
+  userSelect: "none",
+  flexShrink: 0,
+  verticalAlign: "top",
+};
 
 const DISPLAY_MODE_LABELS: Record<DisplayMode, string> = {
   preview: "Preview",
