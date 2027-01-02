@@ -108,7 +108,7 @@ test("image navigation is serialized and uses an animated three-image track", ()
 test("a continuous trackpad momentum tail cannot trigger a second page turn", () => {
   assert.match(source, /WHEEL_GESTURE_END_MS = 500/);
   assert.match(source, /WHEEL_RESTART_MIN_PX = 45/);
-  assert.match(source, /WHEEL_RESTART_FACTOR = 1\.8/);
+  assert.match(source, /WHEEL_RESTART_FACTOR = 1\.5/);
   assert.match(source, /const accelerated = magnitude >= WHEEL_RESTART_MIN_PX/);
   assert.match(source, /const reversed = Math\.sign\(event\.deltaX\) !== Math\.sign\(wheel\.lastDeltaX\)/);
   assert.match(source, /wheel\.locked/);
