@@ -13542,7 +13542,7 @@ html.dark .scheduled-back {
   /* No outline. The warning's own tint is the separation; the rule around it only made a
      coloured box inside the form's column. */
   border: none;
-  background: color-mix(in srgb, var(--queue-hue) 12%, transparent);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
 }
 
 .scheduled-warning p { margin: 0; }
