@@ -40,8 +40,10 @@ test("Escape closes image preview without reaching global shortcuts", () => {
   );
 });
 
-test("closes only when the backdrop itself is clicked", () => {
-  assert.match(source, /event\.target === event\.currentTarget[\s\S]*?closePreview\(\)/);
+test("any click in the preview closes it unless it is the synthetic click after a swipe", () => {
+  assert.match(source, /onClick=\{\(\) => \{[\s\S]*?if \(swipedRef\.current\)[\s\S]*?return;[\s\S]*?closePreview\(\)/);
+  assert.doesNotMatch(source, /event\.target === event\.currentTarget/);
+  assert.match(source, /swipedRef\.current = true;[\s\S]*?setTimeout\(\(\) => \{ swipedRef\.current = false; \}, 0\)/);
 });
 
 test("keeps the preview and Pi-style close button inside mobile safe areas", () => {
@@ -104,7 +106,11 @@ test("image navigation is serialized and uses an animated three-image track", ()
 
 
 test("a continuous trackpad momentum tail cannot trigger a second page turn", () => {
-  assert.match(source, /WHEEL_GESTURE_END_MS = 180/);
+  assert.match(source, /WHEEL_GESTURE_END_MS = 500/);
+  assert.match(source, /WHEEL_RESTART_MIN_PX = 45/);
+  assert.match(source, /WHEEL_RESTART_FACTOR = 1\.8/);
+  assert.match(source, /const accelerated = magnitude >= WHEEL_RESTART_MIN_PX/);
+  assert.match(source, /const reversed = Math\.sign\(event\.deltaX\) !== Math\.sign\(wheel\.lastDeltaX\)/);
   assert.match(source, /wheel\.locked/);
   assert.match(source, /wheel\.lastEventAt/);
   assert.doesNotMatch(source, /WHEEL_COOLDOWN_MS/);
