@@ -36,6 +36,7 @@ function fail(message) {
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const scriptArgs = process.argv.slice(3);
+const nextArgsFromCli = scriptArgs.filter((arg) => arg !== "--no-runtime");
 const requestedPort = readPortArgument(scriptArgs, process.env);
 const configuredPort = (value, fallback) => {
   const port = Number(value);
@@ -138,7 +139,7 @@ function startNext() {
   // Same rule as every other launcher: the server's words are tee'd - to this launcher's
   // stdout/stderr and to `next-<checkout key>.log`. bin/server-log.js.
   const plan = planNextServerStdio({ log: serverLog, isTTY: Boolean(process.stdout.isTTY), env });
-  const child = spawn(process.execPath, [nextBin, mode, "-H", HOSTNAME, ...stripPortArguments(scriptArgs), ...keepAlive, "-p", port], {
+  const child = spawn(process.execPath, [nextBin, mode, "-H", HOSTNAME, ...stripPortArguments(nextArgsFromCli), ...keepAlive, "-p", port], {
     cwd: root,
     stdio: plan.stdio,
     env: plan.env,
