@@ -52,6 +52,7 @@ import { formatAttachmentSize } from "@/lib/chat-attachments";
 import type { ToolEntry } from "@/lib/tool-presets";
 import { rememberModelSettingsFocus, type SettingsSection } from "@/lib/settings-navigation";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
+import { createTailFollowScheduler } from "@/lib/chat-tail-follow";
 import {
   CHAT_COMPOSER_FOLLOW_TOLERANCE,
   CHAT_COMPOSER_SHRINK_RELEASE_MS,
@@ -505,6 +506,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
 
   const {
     loading, error, messages, activeToolResults, entryIds, historyCursor, hasEarlierMessages, historyAfterCursor, hasLaterMessages, loadNewerMessages, streamingStore,
+    syncScrollToTail,
     agentRunning, stopping, bashRunning, pendingBash, modelNames, modelList, modelError, modelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
     retryInfo, contextUsage, forkingEntryId, summarizationRetry, automation, handleSetAutomation,
     isCompacting, compactError, compactNotice, compactResult, displayModel: displayModelValue, modelSwitching, sessionStats,
@@ -2355,6 +2357,28 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       composerBandPendingDeltaRef.current = 0;
     };
   }, [isEmptyNew, scrollContainerRef]);
+
+  // Streaming output can resize the transcript independently of React's session state, while
+  // the composer spacer is updated by its own ResizeObserver. Observe the complete transcript
+  // column (including the trailing composer spacer) and reconcile the real scroll geometry after
+  // layout. The hook rechecks the authoritative follow/anchor state before writing scrollTop.
+  useLayoutEffect(() => {
+    const content = messageContentRef.current;
+    if (isEmptyNew || loading || pendingScrollRestore || !content) return;
+    const schedule = createTailFollowScheduler({
+      requestFrame: (callback) => requestAnimationFrame(callback),
+      cancelFrame: (frame) => cancelAnimationFrame(frame),
+      synchronize: syncScrollToTail,
+    });
+    const observer = typeof ResizeObserver === "undefined"
+      ? null
+      : new ResizeObserver(() => schedule.schedule());
+    observer?.observe(content);
+    return () => {
+      observer?.disconnect();
+      schedule.dispose();
+    };
+  }, [isEmptyNew, loading, pendingScrollRestore, session?.id, syncScrollToTail]);
 
   // Two composers, and each owns its own draft. The conversation's card stays in the dock at
   // the bottom of the panel and keeps composing new messages; "Edit from here" opens a second
