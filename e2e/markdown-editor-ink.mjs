@@ -6,7 +6,7 @@ import { chromium } from "playwright";
 /**
  * The colour of a markdown document in the file panel, measured in a browser.
  *
- * `Edit` shows the same document as `Source` and `Preview`, and a reader who
+ * `Edit` and `Preview` show the same Markdown document, and a reader who
  * switches between them expects the same reading aids: an `inline code` span in
  * the palette's code colour, and a heading carrying its own level's colour — the
  * level is the thing the eye is looking for, in the editor and in the outline
