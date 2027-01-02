@@ -622,7 +622,12 @@ function legacyGatewayPid(port, cwd) {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
       }).trim();
-      if (command.includes(expectedEntry)) return pid;
+      const escapedEntry = expectedEntry.replace(/[.*+?^${}()|[\]\\]/g, "\\      const command = execFileSync("ps", ["-p", String(pid), "-o", "command="], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+      if (command.includes(expectedEntry)) return pid;");
+      if (new RegExp(`(?:^|\\s)["']?${escapedEntry}["']?(?:\\s|$)`).test(command)) return pid;
     }
   } catch {
     // lsof / ps are not available on every platform; in that case an unidentifiable listener
@@ -661,12 +666,13 @@ export async function stopOwnedHostGateway({ cwd, env = process.env }) {
     if (result?.stopping !== true) throw new Error("the owned gateway did not confirm its shutdown");
   }
 
-  const deadline = Date.now() + 10_000;
+  // Gateway shutdown can wait up to 10 seconds for its owned Next.js process to exit.
+  const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
     if (!await gatewayPortOpen(port)) return { stopped: true, port };
     await sleep(100);
   }
-  throw new Error("the owned gateway did not release 127.0.0.1:" + String(port) + " within 10000ms");
+  throw new Error("the owned gateway did not release 127.0.0.1:" + String(port) + " within 20000ms");
 }
 
 /**
