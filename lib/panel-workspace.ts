@@ -62,7 +62,7 @@ export interface PersistedPanelFileTab {
   diffCommitSha?: string | null;
   /** The other file of a "Select for Compare" pair. */
   compareWith?: string | null;
-  /** The mode the tab was in: source, preview, diff, edit. */
+  /** The mode the tab was in: preview, diff, or edit. */
   displayMode?: FileViewerDisplayMode;
   /**
    * True when the reader chose that mode: a row of the header's File Mode menu, or a
