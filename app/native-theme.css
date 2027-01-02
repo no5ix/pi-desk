@@ -12928,37 +12928,19 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   height: 16px;
 }
 
-/* The file mode menu wrapper shares the header's full-height, flush alignment. */
+/* The File Mode wrapper is flush with the header and closes its trailing edge. */
 .file-viewer-toolbar .file-viewer-mode-switch {
-  /* The plate at rest is the header's ink at its weakest, not `--surface` mixed over
-     the header: the file header's page is darker than the surface a control is raised
-     on, so a surface plate painted a hole in the strip for every tab that is not the
-     one — the dark band before the active tab read as a gap the strip had opened, and
-     the reader counted a space where there is only a tab at rest. */
-  --tab-plate: color-mix(in srgb, var(--text) var(--tab-plate-strength), transparent);
-  --tab-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-hover), transparent);
-  gap: 0;
-  /* The wrapper fills the header's content box without painting over its bottom rule. */
   height: calc(var(--panel-header-h) - var(--hairline));
   min-height: 0;
-  /* Keep the wrapper from shrinking under header pressure. */
   flex: 0 0 auto;
   align-items: center;
   border: 0;
   border-radius: 0;
   overflow: visible;
-  /* The wrapper is flush with the header; the menu button paints its own hover plate. */
   padding: 0;
   background: transparent;
-  /* The dark theme's groove shadow belongs to a track that insets its keys. This strip is
-     flush with the header, so an inset edge would paint a line inside the row. */
   box-shadow: none;
-  /* The wrapper stays tight around the single menu button. */
   justify-content: flex-start;
-}
-
-/* The file mode menu closes the header row and uses the header's trailing edge. */
-.file-viewer-toolbar .file-viewer-mode-switch {
   margin-inline-end: calc(var(--file-header-pad-inline-end) * -1);
 }
 
@@ -12966,8 +12948,6 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   height: calc(var(--panel-header-h) - var(--hairline));
   min-height: 0;
   flex: 0 0 auto;
-  padding: 0 6px;
-  border-radius: 0;
   font-weight: var(--fw-regular);
 }
 
@@ -12993,13 +12973,6 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   .file-viewer-toolbar .file-viewer-mode-button {
     height: calc(var(--panel-header-h) - var(--hairline));
   }
-}
-
-/* The mode button's target remains wide enough for its glyph and caret. */
-.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button {
-  /* 30px is the glyph's box (14px) with the tab's 6px of plate on each side — the width a
-     30px target needs on a thumb, and the width the strip's floor is built from. */
-  min-width: 30px;
 }
 
 .file-viewer-mode-switch > .file-viewer-mode-button > svg {
@@ -13077,7 +13050,7 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
 
 .file-viewer-mode-switch > .file-viewer-mode-button > .file-viewer-mode-menu-caret {
   /* One step under the view's glyph: the caret is a hint, not the mark. Named through the
-     strip's prefix because `.file-viewer-mode-switch > .file-viewer-mode-button > svg` sizes
+     wrapper selector because `.file-viewer-mode-switch > .file-viewer-mode-button > svg` sizes
      every glyph in the row at 14px, and a caret of the view's size outweighs the mark. */
   width: 12px;
   height: 12px;
