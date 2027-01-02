@@ -151,7 +151,7 @@ const refreshRuntimeStatus = async () => {
   }
 };
 await refreshRuntimeStatus();
-const statusRefresh = setInterval(() => { void refreshRuntimeStatus(); }, 5_000);
+const statusRefresh = setInterval(() => { void refreshRuntimeStatus(); }, 1_000);
 statusRefresh.unref?.();
 
 armDevServerRecordCleanup(root);

@@ -1399,14 +1399,10 @@ export function stopNextServer(timeoutMs = 5000, env = process.env, cwd = proces
 /**
  * Stop the Next.js server this checkout talks to, whoever launched it.
  *
- * The gateway stops the server it launched. A server this checkout's launcher started
- * (npm run dev, dev:lan, start) is proxied by the gateway but not owned by it, and stop-next
- * refused: npm run ns:stop after npm run dev:lan answered "Next.js is running but is not
- * owned by this gateway; refusing to stop it", with no other path. The dev-server record the
- * launcher wrote is that path: stopDevServer is the validated stop dev-stop already uses -
- * identity-checked launcher pid, the SIGTERM ladder to the launcher and the server tree, and
- * record cleanup. The gateway's refusal stands when no record claims the listener: a server
- * this checkout did not start is never signalled.
+ * The gateway normally owns the Next.js child and stops it directly. If it has attached to a
+ * separately launched server instead, the dev-server record is the safe fallback: stopDevServer
+ * identity-checks the launcher pid, uses the SIGTERM ladder to the launcher and server tree, and
+ * clears only this checkout's record. A listener this checkout did not start is never signalled.
  */
 export async function stopNextServerForCheckout(options = {}) {
   const cwd = options.cwd ?? process.cwd();
