@@ -752,18 +752,7 @@ export async function ensureRuntime(options = {}) {
   } else {
     runtime = await startDetachedRuntime({ cwd, env, logPath, timeoutMs, probe, detached: options.detached !== false });
   }
-  if (options.ensureGateway === false) {
-    try {
-      const gateway = await stopOwnedHostGateway({ cwd, env });
-      if (gateway.stopped) {
-        appendFileSync(logPath, `\n[gateway-host] stopped this checkout's gateway on port ${String(gateway.port)} for a direct web launch\n`, "utf8");
-      } else if (gateway.foreign) {
-        appendFileSync(logPath, `\n[gateway-host] left port ${String(gateway.port)} untouched because its listener did not identify itself as this checkout's gateway\n`, "utf8");
-      }
-    } catch (error) {
-      appendFileSync(logPath, `\n[gateway-host] could not stop this checkout's gateway: ${error instanceof Error ? error.message : String(error)}\n`, "utf8");
-    }
-  } else if (runtime?.record && !runtime.startFailed) {
+  if (options.ensureGateway !== false && runtime?.record && !runtime.startFailed) {
     try {
       const gateway = await ensureHostGateway({ cwd, env, logPath });
       if (gateway.started) {
