@@ -10056,7 +10056,7 @@ html.dark {
 }
 /* Emphasis is the palette's warm keyword; a quotation is the comment tone, and
    a link is the type blue. All three are tokens, so the chat, the file panel's
-   preview and a Markdown file's own source view carry the same ink. */
+   preview and the Markdown file's fenced code blocks carry the same ink. */
 .markdown-body strong {
   color: var(--md-strong);
   font-weight: var(--fw-bold);
@@ -10322,7 +10322,7 @@ html.dark {
 }
 .markdown-code-action {
   /* The control's content is a glyph (2026-12, the code header's two buttons) or a word (a
-     preview's Source/Preview toggle, a formula's Copy), so the box centres whatever it is
+     a formula's Copy), so the box centres whatever it is
      given and keeps one line height for both. */
   display: inline-flex;
   align-items: center;
@@ -11666,7 +11666,7 @@ html.dark {
    keyword for emphasis, the default ink for prose, the comment tone for a
    quotation. A long Markdown file is read, not scanned, so the markup ink is
    the one the palette names, and it is the ink Prism gives the same construct
-   in the source view (lib/code-theme.ts). */
+   in fenced code blocks (lib/code-theme.ts). */
 
 /* The heading hierarchy in one hue: a rule under the two levels that open a
    section, a step in weight, and the last two levels sitting back from the ink
@@ -12987,7 +12987,7 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   /* The shared segmented control (the settings rows) pads its track and paints its own
      plate. Here the strip is the header's own row, so both are the header's: an inset
      track was a band of the strip's plate in front of the first tab — the gap before
-     "Source" — and a plate under the strip drew a box inside a row that has none. */
+     the first artifact tab — and a plate under the strip drew a box inside a row that has none. */
   padding: 0;
   background: transparent;
   /* The dark theme's groove shadow belongs to a track that insets its keys. This strip is
@@ -21554,7 +21554,7 @@ a:focus-visible {
    Mermaid block and the wrapper agree. `--bg-panel` resolves where it is used,
    so this single declaration follows every theme; in the file panel the scope
    below re-points it to the editor's page, so a fence in a Markdown preview is
-   the same surface as the source view of the same file. */
+   the same surface as the editor and preview of the same file. */
 :root {
   --code-surface: var(--bg-panel);
 }
