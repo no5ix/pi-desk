@@ -374,8 +374,8 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
   const foldable = !isStreaming && lineCount > CODE_FOLD_LINES;
   const folded = foldable && !expanded;
   const showLineNumbers = lineCount >= CODE_LINE_NUMBER_MIN_LINES;
-  // A markdown fence reads as Markdown: the same roles the file panel gives a .md
-  // source, so one thing does not have two readings in the app.
+  // A Markdown fence uses the same theme roles as the file panel's Markdown preview,
+  // so one construct does not have two readings in the app.
   const fenceTheme = /^markdown?$/.test((lang ?? "").toLowerCase()) ? markdownCodeTheme : calmCodeTheme;
 
   useEffect(() => {
