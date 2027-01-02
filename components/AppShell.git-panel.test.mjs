@@ -288,7 +288,8 @@ test("the panel's CSS is the app's, in the fork stylesheet, with no invented pal
 });
 
 test("the panel's menus are the application's menu surface, and they behave", () => {
-  assert.match(ui, /className="native-popover app-menu git-menu"/, "the context menu is the app's menu");
+  assert.match(ui, /className=\{`native-popover app-menu git-menu\$\{layer === "page" \? " git-menu--page" : ""\}`\}/,
+    "the context menu is the app's menu, with the page layer riding the class for the body portal");
   assert.match(ui, /role="menu"/, "with the menu roles a screen reader expects");
   assert.match(ui, /role=\{item\.checked === undefined \? "menuitem" : "menuitemcheckbox"\}/,
     "a toggle row is a checkbox row");
