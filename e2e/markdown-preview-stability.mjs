@@ -193,8 +193,8 @@ if (!mobileWebKit) {
 }
 
 // Closing the panel must suspend the preview subtree without unmounting the
-// FileViewer. Reopening must restore Preview mode rather than falling back to
-// Source or Edit, and the real Markdown document must become available again.
+// FileViewer. Reopening must restore Preview mode rather than falling back to Edit, and the real
+// Markdown document must become available again.
 await page.locator("#toggle-file-panel").click();
 await page.waitForSelector('[data-preview-deferred="true"]', { state: "attached" });
 assert.equal(
