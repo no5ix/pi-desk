@@ -12,7 +12,7 @@ import { chromium } from "playwright";
  *
  *  - The server answers a file past the patch's size cap with the two sides and
  *    **no patch**. The viewer accepted an answer only when it carried a patch, so
- *    it threw that answer away, and the tab fell through to the Source view's
+ *    it threw that answer away, and the tab fell through to the old read-only renderer's
  *    DOM — 24,000 rows of the technology the Diff tab was replaced to escape.
  *    That column is the lag, and the reason Monaco never appeared.
  *  - The diff's worker. Monaco computes the text diff in `editorWorkerService`,
@@ -24,7 +24,7 @@ import { chromium } from "playwright";
  * The fixture mounts the real `FileViewer` over the app's own stylesheet with one
  * line changed, and `/api/git/diff` answers the sides-only shape. Measured: the
  * first line at ~170ms, the change's marks at ~210ms, 14 painted rows for a
- * 24,050-line file, no Source column, no refusal.
+ * 24,050-line file, no legacy read-only renderer, no refusal.
  */
 
 const out = "test-results/e2e-file-diff-large";
@@ -201,9 +201,9 @@ check(
   `${report?.inserts} inserted / ${report?.deletes} deleted rows — a whitespace-only change is invisible when Monaco ignores trailing whitespace`,
 );
 check(
-  "the Source tab's column of rows is not painted in the Diff tab",
+  "the removed read-only renderer is not mounted in the Diff tab",
   report?.sourceRows === 0,
-  `${report?.sourceRows} source rows on screen — the Diff tab fell through to the Source view`,
+  `${report?.sourceRows} legacy read-only renderer nodes on screen — the Diff tab mounted an obsolete renderer`,
 );
 check(
   "no refusal and no empty state on a file the repository says is modified",
