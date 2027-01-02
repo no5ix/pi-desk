@@ -17,10 +17,11 @@ interface ImagePreviewProps {
  *  a tap, and a tap on the image closes the overlay. */
 const SWIPE_MIN_PX = 40;
 /** A trackpad's momentum sends dozens of wheel events per gesture. Keep the gesture
- *  locked until its event stream has gone quiet, rather than timing from its first turn.
- *  A short quiet window absorbs momentum without making a deliberate next flick feel ignored. */
+ *  locked until its event stream has gone quiet, but allow a strong new flick to start
+ *  after a short pause instead of making the user wait for the full momentum timeout. */
 const WHEEL_STEP_PX = 60;
-const WHEEL_GESTURE_END_MS = 250;
+const WHEEL_NEW_GESTURE_GAP_MS = 180;
+const WHEEL_GESTURE_END_MS = 500;
 
 interface GalleryItem {
   src: string;
@@ -152,11 +153,15 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
       const wheel = wheelRef.current;
 
       if (wheel.locked) {
-        if (now - wheel.lastEventAt < WHEEL_GESTURE_END_MS) {
-          wheel.lastEventAt = now;
-          return;
+        const quietFor = now - wheel.lastEventAt;
+        if (quietFor < WHEEL_GESTURE_END_MS) {
+          // Small events after a pause can still be a delayed momentum tail. A
+          // full-sized event after a shorter quiet gap is the start of a fresh flick.
+          if (quietFor < WHEEL_NEW_GESTURE_GAP_MS || Math.abs(event.deltaX) < WHEEL_STEP_PX) {
+            wheel.lastEventAt = now;
+            return;
+          }
         }
-        // A new gesture starts only after the previous gesture's momentum has stopped.
         wheel.acc = 0;
         wheel.locked = false;
       } else if (now - wheel.lastEventAt >= WHEEL_GESTURE_END_MS) {
