@@ -167,7 +167,8 @@ test("the waiting row's pill and its send-now, edit and × appear at the same ti
   // animation on the row, no per-button delays (a stagger read as the buttons trailing the pill
   // and is what the reader rejected the first time).
   const appear = cssRule(css, ".composer-prepare-row.is-open .send-later-pending-row");
-  assert.match(appear, /animation: send-later-row-in /, "the row carries one appearance animation");
+  assert.match(appear, /animation: send-later-row-in var\(--dur-prepare-row\) /,
+    "the entrance runs the band's full 220ms curve — the reader asked for it slower than the 165ms fraction it first shipped at");
   assert.match(appear, /backwards/, "the row is held at its from state for the animation's first frame");
   assert.ok(!css.includes("send-later-action-in"), "the per-button stagger is gone: the controls do not arrive one by one");
   assert.ok(!/\.send-later-pending-row[^\n]*\{[^}]*animation-delay/.test(css),

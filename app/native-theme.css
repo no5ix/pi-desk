@@ -15296,13 +15296,17 @@ html.native-desktop :is(
  * its controls land as one object instead of four hard cuts. No per-button delays: an order
  * rising outward from the pill read as the buttons trailing the pill, and the reader named that
  * exactly — "should appear at the same time". The scale stays shallow (0.92) because the row
- * carries mono text; deep scaling blurs the time while it flies. A row that joins an
+ * carries mono text; deep scaling blurs the time while it flies. The flight runs the band's
+ * whole `--dur-prepare-row` (220ms), not a 0.75 fraction of it — at the 165ms first cut the
+ * plates were on screen before the band had finished unfolding and the entrance read as too
+ * fast; the reader asked for it slightly slower, and landing on the band's own curve is that.
+ * A row that joins an
  * already-open band (a second prompt queued, the optimistic Creating card replaced by the real
  * one) mounts under the open band's `is-open`, so the same rule runs at that row's mount.
  * `backwards` holds the row at its `from` state for the animation's first frame and nothing is
  * left applied after the run: the resting row is the declared one. */
 .composer-prepare-row.is-open .send-later-pending-row {
-  animation: send-later-row-in calc(var(--dur-prepare-row) * 0.75) var(--ease-native) backwards;
+  animation: send-later-row-in var(--dur-prepare-row) var(--ease-native) backwards;
 }
 @keyframes send-later-row-in {
   from {
