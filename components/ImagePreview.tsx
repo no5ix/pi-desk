@@ -17,8 +17,8 @@ interface ImagePreviewProps {
  *  as "the user meant to turn the page". Below it, a press that ends where it began is
  *  a tap, and a tap on the image closes the overlay. */
 const SWIPE_MIN_PX = 40;
-/** Minimum accumulated horizontal travel before a wheel gesture turns a page. */
-const WHEEL_STEP_PX = 40;
+/** Lower threshold makes short, deliberate trackpad flicks respond sooner. */
+const WHEEL_STEP_PX = 24;
 
 interface GalleryItem {
   src: string;
@@ -170,7 +170,9 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
         !gesture.fired
         && Math.abs(movementX) >= WHEEL_STEP_PX
         && Math.abs(movementX) > Math.abs(movementY)
-        && (state.isStart || state.isMomentumCancel || state.isMomentum || state.isEnding)
+        // A momentum-cancel event closes the old gesture; it is not a new swipe.
+        && !state.isMomentumCancel
+        && (state.isStart || state.isMomentum || state.isEnding)
       ) {
         gesture.fired = true;
         requestWheelStep(movementX > 0 ? 1 : -1);
