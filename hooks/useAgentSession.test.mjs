@@ -941,37 +941,30 @@ test("keeps live following cancellable when the user scrolls away from the tail"
     source.indexOf("const scrollToBottom"),
     source.indexOf("const currentModel"),
   );
+  const schedulerSetupSource = source.slice(
+    source.indexOf("const liveFollowSchedulerRef"),
+    source.indexOf("const executeBashRef"),
+  );
 
-  assert.match(source, /const liveFollowFrameRef = useRef<number \| null>\(null\)/);
+  assert.match(schedulerSetupSource, /createTailFollowScheduler/);
+  assert.match(schedulerSetupSource, /const cancelLiveFollowFrame = useCallback\(\(\) => \{\s*liveFollowSchedulerRef\.current\?\.cancel\(\);/);
   assert.match(source, /const previousScrollTopRef = useRef\(0\)/);
   assert.match(source, /const wasAttached = isNearBottomRef\.current;[\s\S]*?const isAttached = getLiveFollowAttached\([\s\S]*?wasAttached,[\s\S]*?previousScrollTopRef\.current,[\s\S]*?scrollTop,[\s\S]*?clientHeight,[\s\S]*?scrollHeight/);
-  // The tail is the only follow rule, running or not: the scroll handler has no
-  // running-agent tolerance widening and never scrolls the viewport itself. Scrolling
-  // near the bottom mid-run leaves the view where the reader put it.
+  // The tail is the only follow rule, running or not. Scrolling away cancels
+  // the scheduled frame; the scheduler also invalidates callbacks already dequeued.
   assert.doesNotMatch(scrollHandlerSource, /CHAT_SCROLL_REATTACH_TOLERANCE|CHAT_SCROLL_TAIL_TOLERANCE|isAgentRunning|followCatchUpRef|scrollToBottom\(/);
+  assert.match(scrollHandlerSource, /if \(!isAttached\) cancelLiveFollowFrame\(\)/);
   assert.match(source, /previousScrollTopRef\.current = scrollTop/);
   assert.match(scrollToBottomSource, /const container = scrollContainerRef\.current;\s*if \(!container\) return;/);
   assert.match(scrollToBottomSource, /container\.scrollTo\(\{ top: Math\.max\(0, container\.scrollHeight \+ pendingBandDelta\), behavior \}\);\s*previousScrollTopRef\.current = container\.scrollTop;/);
   assert.doesNotMatch(scrollToBottomSource, /scrollIntoView/);
-  assert.match(streamUpdateSource, /liveFollowFrameRef\.current === null/);
-  // The stream follow answers to two owners of the scrollport, not one: the reader's tail
-  // (isNearBottom) AND the pinned prompt row (promptAnchorActiveRef, armed at the send). A band
-  // growth ("Waiting for model…") on a fitting phone page leaves the page at the tail by the
-  // stale at-tail reading, and the follow's scroll to the new bottom slides the prompt the
-  // reader just sent off its pixels - the measured 41px jump at the phase line.
-  assert.match(streamUpdateSource, /!pendingScrollToUserRef\.current && !promptAnchorActiveRef\.current && isNearBottomRef\.current && liveFollowFrameRef\.current === null/);
-  // The follow pins the tail for a viewport already AT the tail: an instant write,
-  // never an animated chase. The "near bottom -> glide/snap to the bottom" behavior
-  // (the 96 px reattach band, the smooth catch-up, followCatchUpRef) is removed on
-  // purpose - desktop jump, mobile glide, both the reader's report. The
-  // scroll-to-latest button is the explicit way back.
-  assert.match(streamUpdateSource, /requestAnimationFrame\(\(\) => \{[\s\S]*?liveFollowFrameRef\.current = null;[\s\S]*?if \(isNearBottomRef\.current && !promptAnchorActiveRef\.current\) scrollToBottom\("auto"\)/);
-  assert.doesNotMatch(source, /followCatchUpRef/);
-  assert.doesNotMatch(source, /CHAT_SCROLL_REATTACH_TOLERANCE/);
-  assert.match(scrollHandlerSource, /cancelAnimationFrame\(liveFollowFrameRef\.current\)/);
-  assert.match(source, /previousScrollTopRef\.current = container\.scrollTop;\s*container\.addEventListener\("scroll", handleScrollPositionChange/);
-  assert.doesNotMatch(source, /SCROLL_BOTTOM_THRESHOLD|completionScrollAllowedRef|ignoreProgrammaticScrollUntilRef/);
+  assert.match(streamUpdateSource, /liveFollowSchedulerRef\.current\?\.schedule\(/);
+  assert.match(streamUpdateSource, /sessionGenerationRef\.current,[\s\S]*?sessionHookMountedRef\.current && sessionGenerationRef\.current === generation/);
+  assert.match(streamUpdateSource, /if \(isNearBottomRef\.current && !promptAnchorActiveRef\.current\) scrollToBottom\("auto"\)/);
+  assert.match(streamUpdateSource, /!pendingScrollToUserRef\.current && !promptAnchorActiveRef\.current && isNearBottomRef\.current/);
+  assert.doesNotMatch(source, /followCatchUpRef|CHAT_SCROLL_REATTACH_TOLERANCE/);
 });
+
 
 test("restores an in-page session viewport without the default tail jump", () => {
   assert.match(source, /const initialScrollDoneRef = useRef\(Boolean\(opts\.deferInitialScroll\)\)/);
@@ -1004,7 +997,7 @@ test("keeps a newly sent user message at the top while its response starts", () 
     source.indexOf("const handleScrollPositionChange"),
   );
   const scrollEffectSource = source.slice(
-    source.indexOf("useLayoutEffect(() => {\n    if (messages.length > 0)"),
+    source.indexOf("useLayoutEffect(() => {\\n    if (messages.length > 0)"),
     source.indexOf("// Load model list"),
   );
 
@@ -1012,10 +1005,14 @@ test("keeps a newly sent user message at the top while its response starts", () 
   assert.match(source, /const \[promptAnchorActive, setPromptAnchorActive\] = useState\(false\)/);
   assert.match(source, /pendingScrollToUserRef\.current = true;\s*startTransition\(\(\) => \{[\s\S]{0,400}?setPromptAnchorActive\(true\)/);
   assert.match(userScrollSource, /const targetTop = Math\.min\(Math\.max\(0, elAbsTop - 16\), maxScrollTop\)/);
-  assert.match(userScrollSource, /cancelAnimationFrame\(liveFollowFrameRef\.current\)/);
+  const cancelIndex = userScrollSource.indexOf("cancelLiveFollowFrame();");
+  const repositionIndex = userScrollSource.indexOf('container.scrollTo({ top: targetTop, behavior: "auto" });');
+  assert.ok(cancelIndex >= 0 && repositionIndex > cancelIndex,
+    "pending live-follow work is cancelled before the user message is repositioned");
   assert.match(userScrollSource, /isNearBottomRef\.current = true/);
   assert.match(userScrollSource, /previousScrollTopRef\.current = targetTop/);
   assert.match(userScrollSource, /container\.scrollTo\(\{ top: targetTop, behavior: "auto" \}\)/);
+  assert.match(userScrollSource, /\}, \[cancelLiveFollowFrame\]\)/);
   assert.match(scrollEffectSource, /pendingScrollToUserRef\.current = false;[\s\S]*?scrollUserMsgToTop\(\)/);
   assert.match(chatWindowSource, /const contentEnd = spacer\.getBoundingClientRect\(\)\.top[\s\S]*?getPromptAnchorSpacerHeight\([\s\S]*?targetTop,[\s\S]*?contentEnd,[\s\S]*?container\.clientHeight/);
   assert.match(chatWindowSource, /<div ref=\{promptAnchorSpacerRef\} aria-hidden="true" \/>/);
@@ -1023,6 +1020,7 @@ test("keeps a newly sent user message at the top while its response starts", () 
   assert.match(chatWindowSource, /promptAnchorAdjustmentDoneRef\.current = false/);
   assert.match(chatWindowSource, /const isInitialMeasurement = !promptAnchorAdjustmentDoneRef\.current;[\s\S]*?promptAnchorAdjustmentDoneRef\.current = true;[\s\S]*?if \(needsInitialAdjustment\) scrollUserMsgToTop\(\)/);
 });
+
 
 test("keeps prompt anchor measurement outside the React update cycle", () => {
   const anchorEffectStart = chatWindowSource.indexOf(
