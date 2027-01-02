@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
@@ -12,6 +13,15 @@ const jiti = createJiti(import.meta.url, {
 const { MarkdownBody } = await jiti.import("./MarkdownBody.tsx");
 const { normalizeDisplayMath, markdownPreviewRemarkPlugins, markdownPreviewRehypePlugins } = await jiti.import("../lib/markdown.ts");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
+const htmlPreviewSource = await readFile(new URL("./HtmlPreviewBlock.tsx", import.meta.url), "utf8");
+const demoHtmlPreviewSource = await readFile(new URL("../demo/components/HtmlPreviewBlock.tsx", import.meta.url), "utf8");
+
+test("HTML previews have a one-way Preview action and no Source toggle", () => {
+  for (const source of [htmlPreviewSource, demoHtmlPreviewSource]) {
+    assert.doesNotMatch(source, /i18n\.source|setShowPreview|>Source</);
+    assert.match(source, /setPreviewEnabled\(true\)/);
+  }
+});
 
 test("sandbox download anchors survive sanitization as local paths, never remote protocols", () => {
   const html = renderMarkdown("[下载](sandbox:/home/me/project/report%20%E5%8C%97.csv)");
@@ -247,15 +257,15 @@ test("previews completed Mermaid diagrams by default", () => {
   const html = renderMarkdown("```mermaid\ngraph TD\n  A --> B\n```");
 
   assert.match(html, /mermaid-block-loading/);
-  assert.match(html, />Source</);
+  assert.doesNotMatch(html, />Source|>Preview</);
   assert.doesNotMatch(html, /A --&gt; B/);
 });
 
-test("keeps Mermaid source visible while the response is streaming", () => {
+test("keeps Mermaid code visible while the response is streaming", () => {
   const html = renderMarkdown("```mermaid\ngraph TD\n  A --> B\n```", { isStreaming: true });
 
   assert.doesNotMatch(html, /mermaid-block-loading/);
-  assert.match(html, />Preview</);
+  assert.doesNotMatch(html, />Source|>Preview</);
   assert.match(html, /A --&gt; B/);
 });
 
@@ -271,25 +281,28 @@ test("previews complete HTML documents in a sandboxed frame", () => {
   assert.match(html, /class="markdown-code-block html-preview-block/);
   assert.match(html, /html-preview-placeholder/);
   assert.doesNotMatch(html, /allow-same-origin/);
-  assert.match(html, />Source</);
+  assert.doesNotMatch(html, />Source|>Preview</);
 });
 
-test("draws HTML as it streams when it can be drawn faithfully, and keeps the rest as source", () => {
+test("draws HTML inertly while streaming when possible, and keeps external-style pages as code", () => {
   const streaming = renderMarkdown("```html\n<!DOCTYPE html>\n<html><body>x</body></html>\n```", { isStreaming: true });
   // A frame of its own (the shell of lib/html-preview-stream.ts), not the page that will run: the
   // finished page gets the normal preview.
   assert.match(streaming, /<iframe[^>]*aria-busy="true"/);
   assert.doesNotMatch(streaming, /allow-same-origin/);
-  assert.match(streaming, />Source</);
+  assert.doesNotMatch(streaming, />Source|>Preview</);
 
-  // Styles that only load in the real document would pop in at the end: source until then.
+  // Styles that only load in the real document would pop in at the end: keep the code visible.
   const external = renderMarkdown('```html\n<!DOCTYPE html>\n<html><head><script src="https://cdn.tailwindcss.com"></script></head><body>x</body></html>\n```', { isStreaming: true });
   assert.doesNotMatch(external, /<iframe/);
   assert.match(external, />Preview</);
+  assert.match(external, /disabled/);
+  assert.doesNotMatch(external, />Source</);
 
   const fragment = renderMarkdown("```html\n<div>fragment</div>\n```");
   assert.doesNotMatch(fragment, /<iframe/);
   assert.doesNotMatch(fragment, />Preview</);
+  assert.doesNotMatch(fragment, />Source</);
 });
 
 test("renders artifact directives only when asked to", () => {
@@ -305,19 +318,22 @@ test("renders artifact directives only when asked to", () => {
   assert.match(without, /:::artifact/);
 });
 
-test("offers to run self-contained React fences, but shows source first", () => {
+test("offers a one-way Preview action for self-contained React fences", () => {
   const runnable = renderMarkdown("```jsx\nexport default function App() {\n  return <h1>Hi</h1>;\n}\n```");
   assert.doesNotMatch(runnable, /<iframe/);
-  assert.match(runnable, /title="Run React component"/);
+  assert.match(runnable, />Preview</);
+  assert.doesNotMatch(runnable, />Source</);
 
   const snippet = renderMarkdown("```jsx\nconst el = <h1>Hi</h1>;\n```");
   assert.doesNotMatch(snippet, /Run React component/);
+  assert.doesNotMatch(snippet, />Preview</);
 });
 
-test("does not auto-run scripted pages from history", () => {
+test("keeps scripted pages inert in history until explicitly previewed", () => {
   const html = renderMarkdown("```html\n<!DOCTYPE html>\n<html><body><script>for(;;){}</script></body></html>\n```");
   assert.doesNotMatch(html, /<iframe/);
   assert.match(html, />Preview</);
+  assert.doesNotMatch(html, />Source</);
 });
 
 test("opens markdown images in the shared image preview", () => {

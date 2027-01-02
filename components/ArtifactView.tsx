@@ -70,6 +70,7 @@ export function ArtifactView({ identifier, title, versions, versionRequest, onFi
   const { t } = useI18n();
   const [pinnedIndex, setPinnedIndex] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
+  const [previewRequest, setPreviewRequest] = useState<{ key: string; content: string } | null>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
 
   useEffect(() => {
@@ -88,9 +89,22 @@ export function ArtifactView({ identifier, title, versions, versionRequest, onFi
   // A page that is still being written is drawn as it grows when the active-content
   // safety hold permits it and the stream renderer can represent it faithfully.
   const streamKind = generating && version && (frameKind === "html" || frameKind === "svg") && canStreamPreview(frameKind, version.content) ? frameKind : null;
-  // Historical active content stays inert on history surfaces.
+  // Historical active content stays inert until the reader explicitly previews it.
   const streaming = Boolean(streamKind) && !held;
-  const showCode = held || (generating && !streaming) || !previewable;
+  const versionKey = `${identifier}:${index}`;
+  const previewRequested = Boolean(version && previewRequest?.key === versionKey && previewRequest.content === version.content);
+  const showCode = (held && !previewRequested) || (generating && !streaming) || !previewable;
+  const previewButton = showCode && held && previewable ? (
+    <button
+      type="button"
+      className="markdown-code-action"
+      onClick={() => version && setPreviewRequest({ key: versionKey, content: version.content })}
+      disabled={generating}
+      title={generating ? t("i18n.previewAfterStreaming") : t("i18n.preview")}
+    >
+      {t("i18n.preview")}
+    </button>
+  ) : null;
   const framed = Boolean(frameKind && !showCode && !streaming);
   const options = useHtmlPreviewOptions(`${identifier}:${index}:${framed ? 1 : 0}:${generating ? "generating" : version?.content.length ?? 0}`);
 
@@ -231,7 +245,7 @@ export function ArtifactView({ identifier, title, versions, versionRequest, onFi
             className={`artifact-panel-frame${htmlPreviewFollowsTheme(streamKind, version.content) ? " is-themed" : ""}`}
           />
         ) : showCode ? (
-          <CodeBlock code={version.content} lang={version.lang} isStreaming={generating} />
+          <CodeBlock code={version.content} lang={version.lang} headerAction={previewButton} isStreaming={generating} />
         ) : srcDoc ? (
           <iframe
             ref={frameRef}
