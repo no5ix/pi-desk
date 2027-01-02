@@ -101,3 +101,11 @@ test("image navigation is serialized and uses an animated three-image track", ()
   assert.match(forkCss, /\.image-preview-track\[data-direction="1"\][\s\S]*?translate3d\(-66\.666667%/);
   assert.match(forkCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.image-preview-track[\s\S]*?transition-duration: 1ms/);
 });
+
+
+test("a continuous trackpad momentum tail cannot trigger a second page turn", () => {
+  assert.match(source, /WHEEL_GESTURE_END_MS = 500/);
+  assert.match(source, /wheel\.locked/);
+  assert.match(source, /wheel\.lastEventAt/);
+  assert.doesNotMatch(source, /WHEEL_COOLDOWN_MS/);
+});
