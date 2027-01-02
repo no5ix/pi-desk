@@ -571,14 +571,14 @@ function gatewayPortOpen(port, timeoutMs = 300) {
  * Ask the loopback gateway for its status or lifecycle action. This never signals a process:
  * the gateway itself validates the request and performs its own orderly shutdown.
  */
-function requestGateway(port, method, pathname, timeoutMs = 1500) {
+function requestGateway(port, method, pathname, timeoutMs = 1500, extraHeaders = {}) {
   return new Promise((resolvePromise, reject) => {
     const request = http.request({
       host: "127.0.0.1",
       port,
       method,
       path: pathname,
-      headers: { host: "127.0.0.1:" + String(port), connection: "close" },
+      headers: { host: "127.0.0.1:" + String(port), connection: "close", ...extraHeaders },
     }, (response) => {
       const chunks = [];
       response.on("data", (chunk) => chunks.push(chunk));
@@ -636,6 +636,17 @@ function legacyGatewayPid(port, cwd) {
  * Stop only this checkout's gateway, identified by its own status response or, for a legacy
  * gateway, by matching both its process command and working directory. Unrelated listeners remain.
  */
+function gatewayShutdownToken(cwd, env = process.env) {
+  if (typeof env.PI_WEB_GATEWAY_SHUTDOWN_TOKEN === "string" && env.PI_WEB_GATEWAY_SHUTDOWN_TOKEN) {
+    return env.PI_WEB_GATEWAY_SHUTDOWN_TOKEN;
+  }
+  const record = readEndpointRecord(cwd, env);
+  if (!record?.token) return null;
+  return createHash("sha256")
+    .update(String(record.token) + "\0" + resolve(cwd) + "\0pi-web-gateway-shutdown")
+    .digest("hex");
+}
+
 export async function stopOwnedHostGateway({ cwd, env = process.env }) {
   const rawPort = Number(env.PI_WEB_GATEWAY_PORT);
   const port = Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65_535 ? rawPort : 30141;
@@ -674,8 +685,21 @@ export async function stopOwnedHostGateway({ cwd, env = process.env }) {
       if (error?.code !== "ESRCH") throw error;
     }
   } else {
-    const result = await requestGateway(port, "POST", "/__gateway/shutdown", 5000);
-    if (result?.stopping !== true) throw new Error("the owned gateway did not confirm its shutdown");
+    const token = gatewayShutdownToken(cwd, env);
+    if (!token) {
+      // A status response proves which checkout owns the port, but it is not a shutdown
+      // credential. Fall back to the exact legacy process identity rather than sending an
+      // unauthenticated lifecycle command.
+      const pid = legacyGatewayPid(port, cwd);
+      if (!pid) return { stopped: false, foreign: true, unidentified: true, port };
+      try { process.kill(pid, "SIGTERM"); }
+      catch (error) { if (error?.code !== "ESRCH") throw error; }
+    } else {
+      const result = await requestGateway(port, "POST", "/__gateway/shutdown", 5000, {
+        "x-pi-gateway-shutdown-token": token,
+      });
+      if (result?.stopping !== true) throw new Error("the owned gateway did not confirm its authenticated shutdown");
+    }
   }
 
   // Gateway shutdown can wait up to 10 seconds for its owned Next.js process to exit.
@@ -712,6 +736,7 @@ export async function ensureHostGateway({ cwd, env = process.env, logPath, foreg
         PI_RUNTIME_LOG: logPath,
         PI_RUNTIME_COMBINED_LOG: combinedRuntimeLogPath(cwd, env),
         PI_RUNTIME_GATEWAY_LOG: gatewayLogPath(cwd, env),
+        PI_WEB_GATEWAY_SHUTDOWN_TOKEN: gatewayShutdownToken(cwd, env) ?? "",
         ...(foregroundOutput && env.NO_COLOR === undefined && env.FORCE_COLOR === undefined ? { FORCE_COLOR: "1" } : {}),
       },
       detached: true,
