@@ -2,7 +2,7 @@
 
 // Fork-owned: the file header's **one** view control (2026-12, by request).
 //
-// The header used to close with a strip of three glyph tabs — Preview, Diff, Edit —
+// The header used to close with a strip of mode glyph tabs — Preview, Diff, Edit —
 // and a narrow panel paid for them by losing the controls in front of the strip. The three
 // are now one button at the row's rightmost spot: the current view's **glyph**, a small caret
 // beside it, and the list of the views this file has in a menu under the button. Choosing a
