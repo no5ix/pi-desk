@@ -641,26 +641,35 @@ export async function stopOwnedHostGateway({ cwd, env = process.env }) {
   const port = Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65_535 ? rawPort : 30141;
   if (!await gatewayPortOpen(port)) return { stopped: false, absent: true, port };
 
-  let status;
+  let status = null;
+  let legacyPid = null;
   try {
     status = await requestGateway(port, "GET", "/__gateway/status");
   } catch {
-    return { stopped: false, foreign: true, port };
+    // A gateway predating the status route can still be identified by its exact script path and
+    // working directory. If it cannot be proven, leave the listener untouched.
+    legacyPid = legacyGatewayPid(port, cwd);
+    if (!legacyPid) return { stopped: false, foreign: true, port };
   }
-  if (status?.gateway !== "running") return { stopped: false, foreign: true, port };
 
-  if (status.cwd !== resolve(cwd)) {
-    const pid = legacyGatewayPid(port, cwd);
-    if (!pid) {
-      return {
-        stopped: false,
-        foreign: true,
-        ...(typeof status.cwd === "string" ? {} : { unidentified: true }),
-        port,
-      };
+  if (!legacyPid) {
+    if (status?.gateway !== "running") return { stopped: false, foreign: true, port };
+    if (status.cwd !== resolve(cwd)) {
+      legacyPid = legacyGatewayPid(port, cwd);
+      if (!legacyPid) {
+        return {
+          stopped: false,
+          foreign: true,
+          ...(typeof status.cwd === "string" ? {} : { unidentified: true }),
+          port,
+        };
+      }
     }
+  }
+
+  if (legacyPid) {
     try {
-      process.kill(pid, "SIGTERM");
+      process.kill(legacyPid, "SIGTERM");
     } catch (error) {
       if (error?.code !== "ESRCH") throw error;
     }
