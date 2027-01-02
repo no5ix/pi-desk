@@ -291,14 +291,6 @@ export function buildSessionMentionText(sessionName: string): string {
     : `#${name} `;
 }
 
-/** Closed file @mention scoped to one logical line or an inclusive line range. */
-export function buildFileLineMentionText(entryPath: string, startLine: number, endLine: number): string {
-  const firstLine = Math.max(1, Math.min(startLine, endLine));
-  const lastLine = Math.max(1, Math.max(startLine, endLine));
-  const lineSuffix = firstLine === lastLine ? `:${firstLine}` : `:${firstLine}-${lastLine}`;
-  return `${pathText(entryPath)}${lineSuffix} `;
-}
-
 export function buildFileAtMentionsText(entryPaths: string[]): string {
   return entryPaths.map((entryPath) => buildAtMentionText(entryPath, false)).join("");
 }
