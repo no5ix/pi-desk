@@ -612,14 +612,7 @@ export async function stopOwnedHostGateway({ cwd, env = process.env }) {
   } catch {
     return { stopped: false, foreign: true, port };
   }
-  const expectedCwd = resolve(cwd);
-  const endpoint = readEndpointRecord(cwd, env);
-  // New gateways report their checkout path. Older gateways predate that field, so their
-  // runtime identity is the safe compatibility proof when the runtime health response exposes it.
-  const sameCheckout = status?.cwd === expectedCwd
-    || status?.runtime?.cwd === expectedCwd
-    || Boolean(endpoint?.runtimeId && status?.runtime?.runtimeId === endpoint.runtimeId);
-  if (status?.gateway !== "running" || !sameCheckout) {
+  if (status?.gateway !== "running" || status.cwd !== resolve(cwd)) {
     return { stopped: false, foreign: true, port };
   }
 
