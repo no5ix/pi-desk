@@ -366,7 +366,9 @@ export async function executeRun(
     let targetBusy = targetSessionId !== null
       && typeof session.isRunning === "function"
       && session.isRunning() === true;
-    queuedBehindRun = targetBusy;
+    // A Send Later steer is admitted into the active turn, not queued behind it.
+    // Only genuine follow-up tasks need the previous-run / next-run event pairing below.
+    queuedBehindRun = targetBusy && !isTargetedSendLater;
     // A live conversation page may prepare the same optimistic row used by Send Now.
     // This notification is non-blocking: the timer-expired steer is dispatched immediately.
     if (isSendLaterTask(task) && info.trigger !== "manual") {
