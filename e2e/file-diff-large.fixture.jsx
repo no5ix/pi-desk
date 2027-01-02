@@ -13,7 +13,7 @@ import { FileViewer } from "../components/FileViewer";
  * `/api/git/diff` answers the way the server answers for a file past the patch's
  * size cap: the two sides, and **no patch**. That is the shape the Diff tab used
  * to throw away — the viewer accepted an answer only when it carried a patch —
- * and the tab then fell through to the Source view's DOM: 24,000 rows of the
+ * and the tab then fell through to the old read-only renderer's DOM: 24,000 rows of the
  * technology the Diff tab was replaced to escape, which is the report that the
  * tab "is very laggy, and it didn't use Monaco's diff editor".
  *
