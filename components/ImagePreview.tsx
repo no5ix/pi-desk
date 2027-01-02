@@ -43,6 +43,7 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
   const swipeRef = useRef<{ x: number; y: number; id: number; target: HTMLImageElement } | null>(null);
   const swipedRef = useRef(false);
   const wheelRef = useRef({ acc: 0, lastEventAt: 0, lastDeltaX: 0, locked: false });
+  const pendingWheelDirectionRef = useRef<-1 | 1 | null>(null);
   const [transitionDirection, setTransitionDirection] = useState<-1 | 0 | 1>(0);
   const isAnimatingRef = useRef(false);
   const transitionTimerRef = useRef<number | null>(null);
@@ -95,6 +96,7 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
     isAnimatingRef.current = false;
     setTransitionDirection(0);
     wheelRef.current = { acc: 0, lastEventAt: 0, lastDeltaX: 0, locked: false };
+    pendingWheelDirectionRef.current = null;
     setGallery(collectGallery());
     setOpen(true);
   };
@@ -104,6 +106,7 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
     transitionTimerRef.current = null;
     isAnimatingRef.current = false;
     swipeRef.current = null;
+    pendingWheelDirectionRef.current = null;
     setTransitionDirection(0);
     if (dialogRef.current?.open) dialogRef.current.close();
     setOpen(false);
@@ -178,23 +181,31 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
       wheel.lastEventAt = now;
       wheel.lastDeltaX = event.deltaX;
 
-      // Do not let a gesture that began during another navigation source fire late.
-      if (isAnimatingRef.current) {
-        wheel.acc = 0;
-        wheel.locked = true;
-        return;
-      }
-
       wheel.acc += event.deltaX;
       if (Math.abs(wheel.acc) < WHEEL_STEP_PX) return;
-      const direction = wheel.acc > 0 ? 1 : -1;
+      const direction: -1 | 1 = wheel.acc > 0 ? 1 : -1;
       wheel.acc = 0;
       wheel.locked = true;
+
+      // A deliberate second flick can begin before the previous 240ms slide ends.
+      // Preserve that one turn and run it as soon as the current animation settles.
+      if (isAnimatingRef.current) {
+        pendingWheelDirectionRef.current = direction;
+        return;
+      }
       step(direction);
     };
     dialog.addEventListener("wheel", onWheel, { passive: true });
     return () => dialog.removeEventListener("wheel", onWheel);
   }, [open, count, step]);
+
+  useEffect(() => {
+    if (transitionDirection !== 0 || isAnimatingRef.current || pendingWheelDirectionRef.current === null) return;
+    const direction = pendingWheelDirectionRef.current;
+    pendingWheelDirectionRef.current = null;
+    const timer = window.setTimeout(() => step(direction), 0);
+    return () => window.clearTimeout(timer);
+  }, [transitionDirection, step]);
 
   // Neighbours are fetched while the current image is being looked at, so a swipe
   // reveals a picture that is already there.
