@@ -168,7 +168,7 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
         !gesture.fired
         && Math.abs(movementX) >= WHEEL_STEP_PX
         && Math.abs(movementX) > Math.abs(movementY)
-        && (state.isMomentum || state.isEnding)
+        && (state.isStart || state.isMomentum || state.isEnding)
       ) {
         gesture.fired = true;
         requestWheelStep(movementX > 0 ? 1 : -1);
