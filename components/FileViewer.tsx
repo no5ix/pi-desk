@@ -327,7 +327,7 @@ const REVEAL_RETRY_FRAMES = 30;
 /** The outline's column: the width the reader drags, the floor a drag cannot pass, and the
  *  share of the row it may take.
  *
- *  The **floor is measured**: the width of the header's `Source / Preview / Diff / Edit` strip,
+ *  The **floor is measured**: the width of the header's `Preview / Diff / Edit` strip,
  *  the narrowest row the file's header can be, so the column narrows to exactly the strip and
  *  never to a sliver narrower than it (the ask, 2026-12, twice). A file with one view has no
  *  strip, and `TOC_MIN_WIDTH` is that file's floor.
@@ -1221,7 +1221,7 @@ function TextFileViewer({
   /**
    * Why git refused this file's diff, in the route's own words (`outside-root`,
    * `link-escapes-root`, `parent-segment`, `unresolvable`). A refused diff used to
-   * mean "no diff", and the view slid back to the source: the reader was left with
+   * mean "no diff", and the view fell back: the reader was left with
    * a file, no change, and no sentence about why. The refusal is four different
    * situations, and the panel names the one it is in.
    */
@@ -1234,7 +1234,7 @@ function TextFileViewer({
    * are identical, one of them is no longer on disk, one is binary, one is over the
    * size cap, one is outside the folders this app may read. All five used to look
    * the same as "this file has no change": `hasDiff` went false, the Diff mode left
-   * the mode switch, the tab demoted itself to the source view — and "Compare with
+   * the mode switch, the tab demoted itself to another view — and "Compare with
    * X" opened a plain text editor. That is the bug this state exists to kill: the
    * comparison tab keeps its Diff mode whatever the answer, and the pane says which
    * answer it is.
@@ -1256,7 +1256,7 @@ function TextFileViewer({
    * phone**: the desktop app, a browser tab on a computer and the installed web app on a
    * computer are one shell with a mouse, and there a file opens in `Edit`; a touch device
    * — a phone's browser, the installed phone app, a paired phone — opens a file to be
-   * **read**, so `Preview` where the file has a rendered form and `Source` where it does
+   * **read**, so `Preview` where the file has a rendered form and `Edit` where it does
    * not. The reader's own picked view and an explicit hint (a diff row, a search result,
    * "Open in editor") win over this, as they always did.
    *
@@ -1271,7 +1271,7 @@ function TextFileViewer({
   }));
   // The path default is resolved here, before the first fetch, so a markdown or
   // HTML file renders its preview as the first thing painted. Deciding it after
-  // the contents load painted the source view for a frame first.
+  // the contents load painted the wrong view for a frame first.
   // A buffer with no path has no source or diff to read, and opens in the editor —
   // a document being written — but the resolver's rule still stands over it: the
   // reader's own picked view is theirs, so a Preview picked on this buffer is what
@@ -2611,7 +2611,7 @@ function TextFileViewer({
    * "Is there a diff" used to be asked only of the repository and of the session, and
    * neither of them knows about a buffer with edits: type into a clean file and
    * `/api/git/diff` keeps answering the file as it lies on disk, so the File Mode list
-   * offered Source, Preview and Edit and no Diff — over a document whose words are not the
+   * offered Preview and Edit and no Diff — over a document whose words are not the
    * disk's. The buffer is the third record, and by default it wins: it is the text the
    * reader is looking at. `files.diffSwitchToGit` (the row's own switch) lifts the working
    * tree above it, because that press is a named choice of the repository over the buffer.
@@ -2990,7 +2990,7 @@ function TextFileViewer({
   /**
    * The pair the pane paints, and the record it is read from.
    *
-   * The source rule above lets a buffer with edits outrank the working tree, and for a
+   * The buffer rule above lets a buffer with edits outrank the working tree, and for a
    * reading view that is right: the words on screen are the reader's. In a pane you type
    * in the same rule moves the **left** column from HEAD's copy to the disk's on the
    * first keystroke, so the diff changes shape under the hand that is editing it. While
@@ -3107,7 +3107,7 @@ function TextFileViewer({
    *   the line the panel named.
    * - **edit** — Monaco reveals the line, puts the caret on it and flashes it.
    * - **preview** — the rendered document has no lines, so the viewer goes to
-   *   source first: a reader who clicked line 1284 asked for a line, and the
+   *   the editor: a reader who clicked line 1284 asked for a line, and the
    *   preview cannot show one. (The outline's own jump stays in the preview, where
    *   a heading *is* an element.)
    * - **diff** — a line of the file is not a row of a diff. The file opens and the
@@ -3366,11 +3366,11 @@ function TextFileViewer({
    * the diff branch below is `effectiveDisplayMode === "diff" && hasDiff`, and the
    * `firstPaint` gate demanded `data` — so a click on `app/native-theme.css` in the
    * Git panel's Commit tab (807 KB, 24,000 lines) answered by painting the whole
-   * Source/editor tree: ten seconds of a view nobody asked for, and only then the
+   * Editor tree: ten seconds of a view nobody asked for, and only then the
    * diff. Expected behaviour, same row: the diff, directly.
    *
    * "Resolved and empty" is not this card: the effect above hands the tab to the
-   * source view, a refusal names itself, and a comparison says which of its five
+   * a refusal names itself, and a comparison says which of its five
    * answers it is — each of those renders, and none of them waits.
    */
   const wantsDiff = effectiveDisplayMode === "diff" && !isDeletedDiff;
