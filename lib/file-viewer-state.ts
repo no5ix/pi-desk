@@ -52,6 +52,10 @@ export function fallbackFileDisplayMode(
   return available[0] ?? "preview";
 }
 
+export function isFileViewerDisplayMode(value: unknown): value is FileViewerDisplayMode {
+  return value === "preview" || value === "diff" || value === "edit";
+}
+
 export function resolveInitialFileDisplayMode(
   initialState?: FileViewerState,
   initialDisplayMode?: FileViewerDisplayMode,
@@ -60,13 +64,11 @@ export function resolveInitialFileDisplayMode(
 ): FileViewerDisplayMode {
   const fallback = defaultFileDisplayModeForPath(filePath, host);
   // Older persisted tabs may still contain the removed "source" mode.
-  // Ignore unknown values and resolve them to the current default.
-  const picked = initialState?.displayModePicked ? initialState.displayMode : undefined;
-  const asked = [picked, initialDisplayMode].find(
-    (mode): mode is FileViewerDisplayMode =>
-      mode === "preview" || mode === "diff" || mode === "edit",
-  );
-  return asked ?? fallback;
+  // Only a supported saved mode can carry the reader's "picked" flag forward.
+  const picked = initialState?.displayModePicked && isFileViewerDisplayMode(initialState.displayMode)
+    ? initialState.displayMode
+    : undefined;
+  return picked ?? (isFileViewerDisplayMode(initialDisplayMode) ? initialDisplayMode : fallback);
 }
 
 const PROSE_EXTENSIONS = new Set(["md", "markdown", "mdx", "mdown", "mkd", "rst", "adoc", "txt"]);
