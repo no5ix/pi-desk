@@ -265,6 +265,7 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
   /** The requests in flight, so stopping the server this process owns also closes their accounting. */
   const liveRequests = new Set<() => void>();
   let closed = false;
+  let shutdownRequested = false;
   const sockets = new Set<Socket>();
 
   const clearIdleTimer = () => {
@@ -491,6 +492,10 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
 
   let closeGateway: () => Promise<void> = async () => {};
   const server = createServer((request, response) => {
+    if (shutdownRequested) {
+      sendError(response, 503, "Gateway is shutting down");
+      return;
+    }
     if (!authorized(request)) {
       sendError(response, 403, "Remote access is not authorized");
       return;
@@ -522,15 +527,21 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
     }
 
     if (request.method === "POST" && request.url?.split("?")[0] === "/__gateway/shutdown") {
-      // Shutdown is intentionally local-only. The regular gateway auth check also admits
-      // configured remote clients, but a LAN client must never be able to take the gateway down.
-      if (!isLocalRequest(toWebRequest(request))) {
+      // Host headers are client-controlled. Require the actual TCP peer to be loopback as well
+      // as passing the app's local-request checks, so a LAN client cannot spoof Host: localhost.
+      const peer = request.socket.remoteAddress ?? "";
+      const loopbackPeer = peer === "127.0.0.1" || peer === "::1" || peer.startsWith("::ffff:127.");
+      if (!loopbackPeer || !isLocalRequest(toWebRequest(request))) {
         sendError(response, 403, "Gateway shutdown is available only from this machine");
         return;
       }
+      shutdownRequested = true;
       response.writeHead(202, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      response.once("finish", () => {
+        // Do not destroy the connection carrying the acknowledgement before Node flushes it.
+        void closeGateway().catch((error) => log("gateway shutdown failed: " + (error instanceof Error ? error.message : String(error)), "ERROR"));
+      });
       response.end(JSON.stringify({ stopping: true }));
-      void closeGateway().catch((error) => log("gateway shutdown failed: " + (error instanceof Error ? error.message : String(error)), "ERROR"));
       return;
     }
 
@@ -657,6 +668,10 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
     // From this line the gateway owns this socket: Node's HTTP server has detached its own socket
     // handlers, so every `error` on it belongs to this process. Guard it before anything can await.
     guardSocket(clientSocket, "client (upgrade)", log);
+    if (shutdownRequested) {
+      clientSocket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+      return;
+    }
     if (!authorized(request)) {
       clientSocket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       return;
@@ -712,6 +727,7 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
 
   closeGateway = async () => {
     if (closed) return;
+    shutdownRequested = true;
     closed = true;
     if (idleTick) clearInterval(idleTick);
     idleTick = null;
