@@ -598,8 +598,42 @@ function requestGateway(port, method, pathname, timeoutMs = 1500) {
 }
 
 /**
- * Stop only this checkout's gateway, identified by its own status response. A listener on the
- * configured port that does not prove this checkout's identity is left untouched.
+ * Compatibility proof for gateways started before /__gateway/status reported its checkout.
+ * A port match alone is never enough: both the process command and its actual working directory
+ * must identify this checkout's bin/gateway.mjs before it can receive SIGTERM.
+ */
+function legacyGatewayPid(port, cwd) {
+  try {
+    const expectedCwd = realpathSync(cwd);
+    const expectedEntry = join(expectedCwd, "bin", "gateway.mjs");
+    const output = execFileSync("lsof", ["-nP", "-iTCP:" + String(port), "-sTCP:LISTEN", "-t"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const pids = [...new Set(output.split(/\\s+/).map(Number).filter((pid) => Number.isInteger(pid) && pid > 0))];
+    for (const pid of pids) {
+      const cwdOutput = execFileSync("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      const actualCwd = cwdOutput.split(/\\r?\\n/).find((line) => line.startsWith("n"))?.slice(1);
+      if (actualCwd !== expectedCwd) continue;
+      const command = execFileSync("ps", ["-p", String(pid), "-o", "command="], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+      if (command.includes(expectedEntry)) return pid;
+    }
+  } catch {
+    // lsof / ps are not available on every platform; in that case an unidentifiable listener
+    // remains untouched rather than risking another checkout's gateway.
+  }
+  return null;
+}
+
+/**
+ * Stop only this checkout's gateway, identified by its own status response or, for a legacy
+ * gateway, by matching both its process command and working directory. Unrelated listeners remain.
  */
 export async function stopOwnedHostGateway({ cwd, env = process.env }) {
   const rawPort = Number(env.PI_WEB_GATEWAY_PORT);
@@ -612,12 +646,21 @@ export async function stopOwnedHostGateway({ cwd, env = process.env }) {
   } catch {
     return { stopped: false, foreign: true, port };
   }
-  if (status?.gateway !== "running" || status.cwd !== resolve(cwd)) {
-    return { stopped: false, foreign: true, port };
+  if (status?.gateway !== "running") return { stopped: false, foreign: true, port };
+
+  if (status.cwd !== resolve(cwd)) {
+    const pid = legacyGatewayPid(port, cwd);
+    if (!pid) return { stopped: false, foreign: true, port };
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch (error) {
+      if (error?.code !== "ESRCH") throw error;
+    }
+  } else {
+    const result = await requestGateway(port, "POST", "/__gateway/shutdown", 5000);
+    if (result?.stopping !== true) throw new Error("the owned gateway did not confirm its shutdown");
   }
 
-  const result = await requestGateway(port, "POST", "/__gateway/shutdown", 5000);
-  if (result?.stopping !== true) throw new Error("the owned gateway did not confirm its shutdown");
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
     if (!await gatewayPortOpen(port)) return { stopped: true, port };
