@@ -17717,7 +17717,6 @@ html.dark .terminal-panel {
   align-items: center;
   gap: 6px;
   padding: 6px 8px;
-  border-top: var(--hairline) solid var(--border);
   border-bottom: var(--hairline) solid var(--border);
   background: var(--surface);
 }
@@ -17741,7 +17740,7 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   flex: 1 1 auto;
   min-width: 0;
   padding: 6px 8px;
-  border: var(--hairline) solid var(--border);
+  border: 0;
   border-radius: 6px;
   background: var(--bg-panel);
   color: var(--text);
@@ -17759,9 +17758,9 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 .terminal-composer button {
   flex: 0 0 auto;
   padding: 6px 10px;
-  border: var(--hairline) solid var(--border);
+  border: 0;
   border-radius: 6px;
-  background: transparent;
+  background: var(--bg-selected);
   color: var(--text);
   font-size: var(--fs-caption);
   touch-action: manipulation;
