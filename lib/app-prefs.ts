@@ -17,6 +17,8 @@ export const APP_PREF_KEYS = {
   unreadSessionIds: "pi-web:unread-session-ids",
   /** Project roots moved to the sidebar's Archive group (see lib/archived-projects.ts). */
   archivedProjects: "pi-web:archived-projects",
+  /** Project roots the reader added with the sidebar's "+" (see lib/sidebar-added-projects.ts). */
+  sidebarAddedProjects: "pi-web:sidebar-added-projects",
   /** "1" while the sidebar Archive group is unfolded; folded by default. */
   archiveExpanded: "pi-web:archive-expanded",
   /** Sidebar Projects pane layout: grouped project tree or chronological sessions. */

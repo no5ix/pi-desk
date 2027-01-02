@@ -37,6 +37,11 @@ import { createPortal } from "react-dom";
 import { ProjectPicker, selectProjectDirectoryNative } from "./ProjectPicker";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { chooseProjectDirectory } from "@/lib/project-directory-pick";
+import {
+  addSidebarProjectRoot,
+  useSidebarAddedProjects,
+  withSidebarAddedGroups,
+} from "@/lib/sidebar-added-projects";
 import { ProjectContextMenu, type WorktreeEntry } from "./ProjectContextMenu";
 import { getRecentProjects, PathLabel } from "./path-ui";
 import { APP_PREF_KEYS, getPref, getPrefJson, removePref, setPref, setPrefJson } from "@/lib/app-prefs";
@@ -527,6 +532,7 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
     );
   });
   const archivedProjectRoots = useArchivedProjects();
+  const sidebarAddedRoots = useSidebarAddedProjects();
   const archiveExpanded = useArchiveExpanded();
   // Archived projects open folded; this holds the ones unfolded this visit.
   const [expandedArchivedProjects, setExpandedArchivedProjects] = useState<Set<string>>(() => new Set());
@@ -1130,7 +1136,9 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
   // project was previously removed from the sidebar, make it visible again
   // without touching any of the session files discovered for that directory.
   const activateProject = useCallback((cwd: string) => {
-    restoreProjectRoot(projectRootFor(cwd) ?? cwd);
+    const root = projectRootFor(cwd) ?? cwd;
+    addSidebarProjectRoot(root);
+    restoreProjectRoot(root);
     setSelectedCwd(cwd);
   }, [projectRootFor]);
 
@@ -1375,10 +1383,22 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
 
     void (async () => {
       try {
-        const cwd = await selectProjectDirectoryNative(selectedCwd, homeDir);
-        if (cwd) activateProject(cwd);
+        const pickedFolder = await selectProjectDirectoryNative(selectedCwd, homeDir);
+        if (!pickedFolder) return;
+        // The native panel returns a path the server has never seen: probe it with
+        // chooseProjectDirectory, the same server check the browser window runs for
+        // "Select this folder", so refusals (macOS TCC) and the file-access grant
+        // match on both paths. The native panel has no window to keep open, so a
+        // refusal is said as a notice.
+        const picked = await chooseProjectDirectory(pickedFolder);
+        if (picked.status === "picked") {
+          activateProject(picked.cwd);
+        } else {
+          appNotify.error({ message: picked.reason });
+        }
       } catch (error) {
         console.error("Failed to select project folder:", error);
+        appNotify.error({ message: errorMessage(error) });
       }
     })();
   }, [activateProject, homeDir, selectedCwd]);
@@ -1698,8 +1718,11 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
   );
   const sessionsById = useMemo(() => new Map(allSessions.map((session) => [session.id, session])), [allSessions]);
   const allProjects = useMemo(
-    () => groupByProject(projectSessions, { runningIds: liveSessionIds, unreadIds: unreadSessionIds }),
-    [projectSessions, liveSessionIds, unreadSessionIds],
+    () => withSidebarAddedGroups(
+      groupByProject(projectSessions, { runningIds: liveSessionIds, unreadIds: unreadSessionIds }),
+      sidebarAddedRoots,
+    ),
+    [projectSessions, liveSessionIds, unreadSessionIds, sidebarAddedRoots],
   );
   const activeProjects = useMemo(
     () => pinnedFirst(

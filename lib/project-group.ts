@@ -22,7 +22,8 @@ export interface ProjectGroup {
   branches: string[];
 }
 
-function basenameOf(path: string): string {
+/** basename of a path, tolerating trailing separators. */
+export function basenameOf(path: string): string {
   const normalized = path.replace(/\\/g, "/");
   const trimmed = normalized.replace(/\/+$/, "");
   if (!trimmed) return path;

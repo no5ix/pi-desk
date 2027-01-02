@@ -286,6 +286,25 @@ The body keeps the text's layout, as pi's TUI does (`MarkdownBody`'s `keepTextLa
   `Cmd+Enter`, `Backspace`) — and the chosen
   path is adopted through `/api/cwd/validate`; on the desktop it is the native dialog. Why not the
   browser's panel, the measurements, and the fade contract: [files-and-access.md](files-and-access.md).
+
+- **The adopted root is recorded, and the project shows up immediately**: `activateProject` writes the picked
+  root into the sidebar's own store (`pi-web:sidebar-added-projects`, `lib/sidebar-added-projects.ts` —
+  the archive store's shape: cached, reactive, one stable snapshot per change), and the tree gains
+  one empty project group for every added root no session covers (`withSidebarAddedGroups`: a root is
+  covered when a listed group is that project **or one of its `-worktrees` checkouts**, so a project
+  with conversations keeps its row and recency order and never appears twice). The Projects tree is
+  derived from the sessions on disk (`lib/project-group.ts`), so a sessionless folder produces no
+  group of its own — recording nothing, the `+` closed the window and the project appeared nowhere
+  ("I add a project and nothing shows up"). The root reaches the shell through the sidebar's
+  existing report (`onProjectsChange`), so every picker that mirrors the sidebar — the composer's
+  project menu, the file list's Projects submenu — offers it too, before its first conversation.
+  The desktop native pick is now probed through the same `chooseProjectDirectory` validation as the
+  browser window (its refusal is said as a notice, not logged to a console nobody reads). This is
+  **not** the shell's panel list (`pi-web:added-projects`, `lib/added-projects.ts`): a file-list
+  folder pick stays out of the sidebar and its pickers on purpose. Pinned by
+  `lib/sidebar-added-projects.test.mjs` and `components/SessionSidebar.add-project.test.mjs`.
+  Files: `lib/sidebar-added-projects.ts`, `activateProject` in `components/SessionSidebar.tsx`.
+
 State (`lib/session-ui-state.ts`, `lib/session-ui-state-shared.ts`, `app/api/sessions/ui-state/route.ts`, `hooks/useSessionUiState.ts`):
 - Pins, archive times, the project order and project display names are pi-web UI state in `<agentDir>/pi-web-session-state.json` (`{ version: 1, revision, sessions: { <family root id>: { pinnedAt?, archivedAt? } }, projects: { <projectKey>: { pinnedAt, root } }, projectOrder?: [<projectKey>, …], projectNames?: { <projectKey>: name } }`, the order top first, the order and the names absent while empty), **never in a `.jsonl`**. A custom entry would advance the leaf (a phantom branch), make an idle wrapper's `evictIfDiskAhead()` drop it, and be copied by every fork; moving files into an archive folder breaks the children's absolute `parentSession` paths; localStorage would keep them in one browser while one server serves several. So the pi CLI sees none of it: its `/resume` still lists archived sessions.
 - Flags are keyed by the family root id (subagent sessions fold into their root's row); projects by `workspaceKeyOf()`, with the root kept so a pinned project with no live sessions still has a path.
