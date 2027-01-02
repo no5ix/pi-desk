@@ -622,7 +622,7 @@ function legacyGatewayPid(port, cwd) {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
       }).trim();
-      const commandTokens = command.match(/"[^"]+"|'[^']+'|\\S+/g) ?? [];
+      const commandTokens = command.match(/"[^"]+"|'[^']+'|\S+/g) ?? [];
       if (commandTokens.some((token) => token.replace(/^["']|["']$/g, "") === expectedEntry)) return pid;
     }
   } catch {
