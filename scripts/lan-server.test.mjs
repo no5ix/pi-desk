@@ -7,6 +7,7 @@ const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url),
 const source = readFileSync(new URL("./lan-server.mjs", import.meta.url), "utf8");
 const devServerSource = readFileSync(new URL("./dev-server.mjs", import.meta.url), "utf8");
 const runtimeSource = readFileSync(new URL("../bin/runtime.mjs", import.meta.url), "utf8");
+const gatewaySource = readFileSync(new URL("../runtime/gateway.ts", import.meta.url), "utf8");
 
 test("the LAN scripts start Next through the launcher that marks the server as exposed", () => {
   assert.equal(pkg.scripts["dev:lan"], "node scripts/lan-server.mjs dev");
@@ -33,6 +34,17 @@ test("ensureGateway false skips gateway startup without taking gateway lifecycle
   const ensureRuntimeSource = runtimeSource.slice(start, end);
   assert.match(ensureRuntimeSource, /options\.ensureGateway !== false/);
   assert.doesNotMatch(ensureRuntimeSource, /stopOwnedHostGateway/);
+});
+
+test("gateway shutdown requires a loopback peer and flushes its acknowledgement", () => {
+  const start = gatewaySource.indexOf('request.url?.split("?")[0] === "/__gateway/shutdown"');
+  const end = gatewaySource.indexOf('request.url?.split("?")[0] === "/__gateway/stop-next"', start);
+  assert.ok(start >= 0 && end > start, "gateway shutdown route boundaries are present");
+  const route = gatewaySource.slice(start, end);
+  assert.match(route, /request\.socket\.remoteAddress/);
+  assert.match(route, /isLocalRequest\(toWebRequest\(request\)\)/);
+  assert.match(route, /response\.once\("finish"/);
+  assert.match(route, /response\.once\("close"/);
 });
 
 test("dev:lan resolves the Tailscale MagicDNS hostname into allowedDevOrigins", () => {
