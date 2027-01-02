@@ -732,11 +732,6 @@ export function AppShell() {
 
   const { state: connectionState, retry: retryConnection } = useDesktopConnection(desktopMode);
 
-  const handleFileLineMention = useCallback((relativePath: string, startLine: number, endLine: number) => {
-    chatInputRef.current?.insertText(buildFileLineMentionText(relativePath, startLine, endLine));
-    if (isMobile) { setRightPanelOpen(false); setSidebarOpen(false); }
-  }, [isMobile]);
-
   const initialSessionId = initialNavigation.sessionId;
   const [activeCwd, setActiveCwd] = useState<string | null>(null);
   const activeProjectKeyRef = useRef<string | null>(null);
@@ -1402,7 +1397,7 @@ export function AppShell() {
       label: "README.md",
       filePath,
       initialDisplayMode: "preview",
-      viewerState: { displayMode: "preview", wrapLines: false, scrollTop: 0, scrollLeft: 0 },
+      viewerState: { displayMode: "preview", scrollTop: 0, scrollLeft: 0 },
       viewerRevision: 0,
     }]);
     setActiveFileTabId(tabId);
