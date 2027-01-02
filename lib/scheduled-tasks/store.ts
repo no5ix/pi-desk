@@ -1,4 +1,5 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
+import { createHash } from "crypto";
 import { join } from "path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "../atomic-file";
@@ -76,6 +77,34 @@ function taskRunIsActiveLocked(taskId: string, agentDir: string): boolean {
   return false;
 }
 
+/** Called only while the store lock is held. One conversation can have only one active run, even across different task IDs. */
+function targetSessionRunIsActiveLocked(sessionId: string, agentDir: string): boolean {
+  const key = createHash("sha256").update(sessionId).digest("hex");
+  const path = join(scheduledTasksDir(agentDir), "active", `session-${key}.lock`);
+  try {
+    const current = JSON.parse(readFileSync(path, "utf8")) as {
+      pid?: unknown; runId?: unknown; taskId?: unknown; createdAt?: unknown;
+    };
+    const prior = typeof current.taskId === "string" && UUID_PATTERN.test(current.taskId)
+      && typeof current.runId === "string"
+      ? readRuns(agentDir, current.taskId).find((run) => run.runId === current.runId)
+      : undefined;
+    const age = typeof current.createdAt === "number" ? Date.now() - current.createdAt : 0;
+    if (typeof current.pid === "number" && isPidAlive(current.pid) && (prior ? prior.status === "running" : age < 30_000)) {
+      return true;
+    }
+    unlinkSync(path);
+  } catch {
+    try { rmSync(path, { force: true }); } catch { /* already gone */ }
+  }
+  return false;
+}
+
+function targetSessionLockPath(sessionId: string, agentDir: string): string {
+  const key = createHash("sha256").update(sessionId).digest("hex");
+  return join(scheduledTasksDir(agentDir), "active", `session-${key}.lock`);
+}
+
 /** Atomically claim the task, append its run record and consume a one-time schedule. */
 export function claimTaskRun(
   taskId: string,
@@ -90,13 +119,22 @@ export function claimTaskRun(
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const path = join(dir, `${taskId}.lock`);
     if (taskRunIsActiveLocked(taskId, agentDir)) return false;
+    const targetSessionId = typeof runRecord?.targetSessionId === "string" && runRecord.targetSessionId
+      ? runRecord.targetSessionId
+      : null;
+    if (targetSessionId && targetSessionRunIsActiveLocked(targetSessionId, agentDir)) return false;
+    const targetPath = targetSessionId ? targetSessionLockPath(targetSessionId, agentDir) : null;
     const taskPath = scheduledTasksFile(agentDir);
     const stored = runRecord ? readStored(taskPath) : null;
     const index = runRecord ? stored!.tasks.findIndex((task) => task.id === taskId) : -1;
     if (runRecord && index < 0) return false;
     const previousRuns = runRecord ? readRuns(agentDir, taskId) : [];
+    const createdAt = Date.now();
     try {
-      writeFileSync(path, JSON.stringify({ pid: process.pid, runId, createdAt: Date.now() }), { flag: "wx", mode: 0o600 });
+      writeFileSync(path, JSON.stringify({ pid: process.pid, runId, createdAt, ...(targetSessionId ? { targetSessionId } : {}) }), { flag: "wx", mode: 0o600 });
+      if (targetPath) {
+        writeFileSync(targetPath, JSON.stringify({ pid: process.pid, runId, taskId, createdAt }), { flag: "wx", mode: 0o600 });
+      }
       if (runRecord) {
         const nextTasks = [...stored!.tasks];
         if (nextTasks[index].schedule.kind === "once") nextTasks[index] = { ...nextTasks[index], enabled: false };
@@ -106,6 +144,12 @@ export function claimTaskRun(
       return true;
     } catch (error) {
       try { rmSync(path, { force: true }); } catch { /* best effort rollback */ }
+      if (targetPath) {
+        try {
+          const lock = JSON.parse(readFileSync(targetPath, "utf8")) as { runId?: unknown };
+          if (lock.runId === runId) unlinkSync(targetPath);
+        } catch { /* already gone or owned by another run */ }
+      }
       if (runRecord) {
         try { writeStored(taskPath, stored!); writeRuns(agentDir, taskId, previousRuns); }
         catch { /* preserve the original failure */ }
@@ -119,8 +163,18 @@ export function releaseTaskRun(taskId: string, runId: string, agentDir = getAgen
   if (!UUID_PATTERN.test(taskId) || !UUID_PATTERN.test(runId)) return;
   withStoreLock(agentDir, () => {
     const path = join(scheduledTasksDir(agentDir), "active", `${taskId}.lock`);
-    try { const current = JSON.parse(readFileSync(path, "utf8")) as { runId?: unknown }; if (current.runId === runId) unlinkSync(path); }
-    catch { /* already released or recovered */ }
+    try {
+      const current = JSON.parse(readFileSync(path, "utf8")) as { runId?: unknown; targetSessionId?: unknown };
+      if (current.runId !== runId) return;
+      unlinkSync(path);
+      if (typeof current.targetSessionId === "string" && current.targetSessionId) {
+        const targetPath = targetSessionLockPath(current.targetSessionId, agentDir);
+        try {
+          const target = JSON.parse(readFileSync(targetPath, "utf8")) as { runId?: unknown };
+          if (target.runId === runId) unlinkSync(targetPath);
+        } catch { /* already released or recovered */ }
+      }
+    } catch { /* already released or recovered */ }
   });
 }
 

@@ -99,7 +99,7 @@ import { errorMessage } from "@/lib/errors";
 import { scheduledApi, ScheduledApiError, type TaskInput } from "@/lib/scheduled-tasks/client";
 import { onScheduledTaskEvent, refreshScheduledTasks, retainScheduledTaskStream, upsertScheduledTask } from "./useScheduledTasks";
 import type { ScheduledTaskView } from "@/lib/scheduled-tasks/types";
-import { buildSendLaterTaskInput, markSendLaterDockPage, readSendLaterDockIds, sendLaterTimeIsValid, uniqueSendLaterName } from "@/lib/send-later";
+import { buildSendLaterTaskInput, readSendLaterDockIds, sendLaterTimeIsValid, uniqueSendLaterName } from "@/lib/send-later";
 
 export interface SessionData {
   sessionId: string;
@@ -4425,23 +4425,29 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
     }
 
-    // The ordinary send's beats, dock for a destination: the words have left the composer
-    // (ChatInput clears and folds on the accepted press), an optimistic waiting row joins
-    // the send-later dock at the fold's end — the very slot the real card occupies, so the
-    // acceptance replaces the row in place — and the prompt animates from the composer into
-    // that row. The create POST waits for the animation to land, never for a runtime.
-    // A brand-new conversation is NOT minted here: the task names the folder and the runner
-    // opens the conversation when the moment arrives. Creating it at schedule time would put
-    // a ~5s session birth in front of the schedule and navigate the page mid-send — and the
-    // promoted page's pending-prompt machinery then sends the prompt for real, which is the
-    // bug class this shape closes.
+    // A Send Later prompt belongs to this conversation even when the page is still the
+    // provisional New Session page. Reserve its real session identity now (without starting
+    // an AgentSession or sending a prompt), so every later scheduled message from this page
+    // targets the same durable session instead of independently creating new conversations.
+    // Start reservation alongside the waiting-row entrance so the visual transition does not
+    // add the session request's latency.
     const optimisticKey = `send-later-${crypto.randomUUID()}`;
     const entranceDone = source === "edit" ? Promise.resolve() : armPromptEntrance(optimisticKey);
     setSendLaterOptimistic({ key: optimisticKey, prompt: trimmed, images: images ?? [], atMs });
-    const targetSessionId = session?.id ?? null;
+    let targetSessionId: string | null = session?.id ?? sessionIdRef.current ?? null;
 
     try {
-      await entranceDone;
+      const targetSessionPromise = targetSessionId
+        ? Promise.resolve(targetSessionId)
+        : ensureNewSession();
+      // Attach rejection handling to both concurrent operations immediately. The reservation
+      // can fail before the visual entrance settles; awaiting it only afterwards leaves a
+      // short-lived unhandled rejection in the browser.
+      const [, reservedSessionId] = await Promise.all([entranceDone, targetSessionPromise]);
+      targetSessionId = reservedSessionId;
+      if (!targetSessionId) {
+        throw new Error("Unable to establish a conversation for this scheduled message");
+      }
       // A targeted Send Later run keeps the conversation's own tools; its task preset is
       // descriptive metadata, not the tool allow-list used by the run. Do not put the user's
       // Send Later gesture behind get_tools: a just-created session may still be binding
@@ -4475,9 +4481,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // The shared app-events stream and a background list refresh then reconcile the rest of
       // the store; they must not hold up the gesture that just created the task.
       upsertScheduledTask(createdTask.task);
-      // A folder-targeted send is hosted by this page: the card lives here, and a fresh
-      // New session of the folder is a clean page (lib/send-later.ts, the dock record).
-      if (!targetSessionId) markSendLaterDockPage(cwdForTask, createdTask.task.id);
       // The real card has taken the optimistic row's slot in the dock.
       setSendLaterOptimistic(null);
       void refreshScheduledTasks();
@@ -4516,16 +4519,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // the chat, one of them a lie about the moment, is what the reader has to reconcile.
       // When the moment arrives the run delivers the prompt here and the card goes away.
       //
-      // The conversation created for this send is promoted with **zero** messages: claiming one
-      // would paint a message the transcript does not contain. Its provisional title is the
-      // prompt, and from the first scan the listed row is titled by the send
-      // (`titleSendLaterSessions` in `lib/sidebar-send-later.ts`) for as long as its file carries
-      // no prompt of its own, while the task's synthetic row names the send, its moment and its
-      // project for as long as the conversation is not listed at all.
-      if (!session && isNew && targetSessionId) {
-        // Promotion rekeys the temporary composer draft to the new session id. Retire
-        // both identities before React mounts the session composer, or its first read can
-        // restore the just-scheduled prompt and its armed moment as if they were unsent.
+      // The reservation is now a normal, durable session. Promote it only after the
+      // task exists, and only if this page still owns the provisional New Session view.
+      // Promotion uses zero messages: the scheduled prompt is still a waiting card, not a
+      // transcript row. Subsequent Send Later clicks read the promoted id from sessionIdRef.
+      if (!session && isNew && targetSessionId
+        && sessionIdRef.current === targetSessionId
+        && sessionPropIdRef.current === null) {
         promoteNewSession(targetSessionId, 0, message);
         if (source === "dock") {
           for (const key of new Set([sendDraftKey, targetSessionId])) {
@@ -4555,7 +4555,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       restoreSubmission(message, images, sendDraftKey, atMs);
       return false;
     }
-  }, [addNotice, armPromptEntrance, branchSummarySessionIdRef, clearPromptEntrance, composerDraftKey, displayModel, displayThinkingLevel, editDraftKey, editEntryId, isNew, loadTools, newSessionCwd, promoteNewSession, restoreSubmission, session, setEdit, t, toolPreset]);
+  }, [addNotice, armPromptEntrance, branchSummarySessionIdRef, clearPromptEntrance, composerDraftKey, displayModel, displayThinkingLevel, editDraftKey, editEntryId, isNew, loadTools, newSessionCwd, promoteNewSession, restoreSubmission, ensureNewSession, session, setEdit, t, toolPreset]);
 
   /**
    * **Send now** on a Send Later card, in the page's own hands. The reader pressed send:

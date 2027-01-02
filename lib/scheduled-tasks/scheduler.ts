@@ -12,11 +12,14 @@ import {
   releaseTaskRun,
   getTask,
   listRuns,
+  listAllRuns,
   listTasks,
   releaseScheduledSlot,
   scheduledTasksDir,
   updateRun,
   updateTask,
+  updateTaskIfIdle,
+  isTaskRunActiveError,
 } from "./store";
 import {
   MAX_CONCURRENT_RUNS,
@@ -159,7 +162,7 @@ export class Scheduler {
       if (this.owner !== wasOwner) emitScheduledTaskEvent({ type: "scheduler_owner", owner: this.owner });
       if (!this.owner) return;
       if (!wasOwner) this.recoverOrphanedRuns();
-      for (const task of this.dueTasks()) await this.handleTask(task);
+      for (const { task, decision } of this.dueTasks()) await this.handleTask(task, decision);
     } catch (error) {
       console.error("[pi-web] scheduled task tick failed:", error instanceof Error ? error.message : error);
     } finally {
@@ -167,14 +170,35 @@ export class Scheduler {
     }
   }
 
-  private dueTasks(): ScheduledTask[] {
-    return listTasks(this.agentDir).filter((task) => task.enabled && task.schedule.kind !== "manual");
+  private dueTasks(): { task: ScheduledTask; decision: ReturnType<typeof decideSlot> }[] {
+    const now = this.clock();
+    const tasks = listTasks(this.agentDir).filter((task) => task.enabled && task.schedule.kind !== "manual");
+    // Sort by the actual slot each task is due to deliver, not by schedule kind: a cron task
+    // can be earlier than a one-time task, and two recurring tasks also need deterministic
+    // ordering when they share a target conversation. Non-due tasks sort after due tasks.
+    return tasks
+      .map((task) => ({
+        task,
+        decision: decideSlot(task, now, new Date(task.lastScheduledFor ?? task.createdAt)),
+      }))
+      .sort((a, b) => {
+        const aAt = a.decision.action === "none" ? Number.POSITIVE_INFINITY : a.decision.scheduledFor.getTime();
+        const bAt = b.decision.action === "none" ? Number.POSITIVE_INFINITY : b.decision.scheduledFor.getTime();
+        return aAt - bAt
+          || Date.parse(a.task.createdAt) - Date.parse(b.task.createdAt)
+          || a.task.id.localeCompare(b.task.id);
+      });
   }
 
-  private async handleTask(task: ScheduledTask): Promise<void> {
-    const now = this.clock();
+  private async handleTask(
+    task: ScheduledTask,
+    decision: ReturnType<typeof decideSlot> = decideSlot(
+      task,
+      this.clock(),
+      new Date(task.lastScheduledFor ?? task.createdAt),
+    ),
+  ): Promise<void> {
     const since = new Date(task.lastScheduledFor ?? task.createdAt);
-    const decision = decideSlot(task, now, since);
     if (decision.action === "none") return;
 
     if (decision.action === "drop") {
@@ -188,8 +212,15 @@ export class Scheduler {
       this.recordSkipped(task, decision.scheduledFor, "overlap", decision.skippedSlots);
       return;
     }
+    // A session-level overlap is not a skipped delivery: leave the slot untouched so it
+    // runs after the earlier task targeting this conversation.
+    if (task.targetSessionId && this.hasLiveTargetRun(task.targetSessionId)) return;
     // Over the cap: leave the slot unclaimed so a later tick picks it up.
     if (this.active.size >= MAX_CONCURRENT_RUNS) return;
+    // Snapshot this task's run IDs after the preflight checks. If a manual run of the same
+    // task wins between this point and begin(), its new record distinguishes that race from
+    // a different task merely holding the same target conversation.
+    const priorRunIds = new Set(listRuns(task.id, this.agentDir).map((run) => run.runId));
     const claimed = this.claimSlot(task, since, decision.scheduledFor);
     if (!claimed) return;
 
@@ -203,8 +234,10 @@ export class Scheduler {
       started.done.catch(() => undefined);
     } catch (error) {
       if (isRunRejectedError(error) && error.code === "already_running") {
-        // The task-level claim was won by another process/run after this tick's initial check.
-        // That owner records the run; adding a skipped row here would hide its running state.
+        // The task's slot was claimed before begin() acquired its run locks. A manual run in
+        // another process can win the target-session lock in that gap; restore the slot so this
+        // scheduled prompt remains due instead of silently consuming its delivery.
+        this.restoreClaimedSlot(claimed.id, since, decision.scheduledFor, priorRunIds);
         return;
       }
       throw error;
@@ -237,6 +270,35 @@ export class Scheduler {
     return claimed;
   }
 
+  /** Undo a slot claim when the atomic run claim loses to another run. */
+  private restoreClaimedSlot(taskId: string, previous: Date, slot: Date, priorRunIds: ReadonlySet<string>): void {
+    const slotIso = slot.toISOString();
+    const previousIso = previous.toISOString();
+    let restored: ScheduledTask | undefined;
+    try {
+      // The callback runs under the same store lock as claimTaskRun. It can therefore
+      // distinguish a same-task manual delivery that finished in the preflight/claim gap
+      // without leaving a race between the delivery check and restoring the slot.
+      restored = updateTaskIfIdle(taskId, (current) => {
+        const deliveredSinceCheck = listRuns(taskId, this.agentDir).some((run) => (
+          !priorRunIds.has(run.runId) && run.promptAccepted === true
+        ));
+        if (deliveredSinceCheck || current.lastScheduledFor !== slotIso) return current;
+        return {
+          ...current,
+          lastScheduledFor: previousIso,
+          ...(current.schedule.kind === "once" && !current.autoPausedReason ? { enabled: true } : {}),
+        };
+      }, this.agentDir);
+    } catch (error) {
+      if (!isTaskRunActiveError(error)) throw error;
+    }
+    releaseScheduledSlot(taskId, slot, this.agentDir);
+    if (restored?.lastScheduledFor === previousIso) {
+      emitScheduledTaskEvent({ type: "task_changed", taskId });
+    }
+  }
+
   private recordSkipped(task: ScheduledTask, slot: Date, reason: "app-asleep" | "overlap", skippedSlots: number): void {
     const run: ScheduledRun = {
       runId: randomUUID(),
@@ -260,6 +322,24 @@ export class Scheduler {
       if (run.pid === this.pid) return this.active.has(run.runId);
       const startedAt = run.startedAt ? new Date(run.startedAt).getTime() : now;
       const task = getTask(taskId, this.agentDir);
+      const limit = (task?.maxDurationMin ?? 30) * 60_000 + ORPHAN_SLACK_MS;
+      return now - startedAt < limit && typeof run.pid === "number" && this.alive(run.pid);
+    });
+  }
+
+  /** Whether any live scheduled run already owns this conversation, across task IDs. */
+  private hasLiveTargetRun(sessionId: string): boolean {
+    const now = this.clock().getTime();
+    const tasks = new Map(listTasks(this.agentDir).map((task) => [task.id, task]));
+    // Read the run index once instead of reopening every task's JSONL file in a nested loop.
+    return listAllRuns(this.agentDir).some((run) => {
+      if (run.status !== "running") return false;
+      const task = tasks.get(run.taskId);
+      // Persisted target identity covers the interval before the runner opens the session.
+      // task.targetSessionId and sessionId retain compatibility with older run records.
+      if ((run.targetSessionId ?? task?.targetSessionId ?? run.sessionId) !== sessionId) return false;
+      if (run.pid === this.pid) return this.active.has(run.runId);
+      const startedAt = run.startedAt ? new Date(run.startedAt).getTime() : now;
       const limit = (task?.maxDurationMin ?? 30) * 60_000 + ORPHAN_SLACK_MS;
       return now - startedAt < limit && typeof run.pid === "number" && this.alive(run.pid);
     });
@@ -292,6 +372,9 @@ export class Scheduler {
     const task = getTask(taskId, this.agentDir);
     if (!task) throw new RunRejectedError("not_found", "Task not found");
     if (this.hasLiveRun(taskId)) throw new RunRejectedError("already_running", "This task is already running");
+    if (task.targetSessionId && this.hasLiveTargetRun(task.targetSessionId)) {
+      throw new RunRejectedError("already_running", "Another scheduled message is already running in this conversation");
+    }
     if (this.deliveredTargetRun(task)) {
       // A Send Later is one prompt into one conversation, and that conversation already has it.
       // "Run now" is a retry knob for a job that opens its own session; replaying a Send Later
@@ -327,12 +410,24 @@ export class Scheduler {
    */
   private rearmUndeliveredOnceTask(task: ScheduledTask, run: ScheduledRun): void {
     if (task.schedule.kind !== "once" || run.promptAccepted === true) return;
-    updateTask(task.id, (stored) => (
-      !stored.enabled && !stored.autoPausedReason && stored.schedule.kind === "once"
-        ? { ...stored, enabled: true, updatedAt: this.clock().toISOString() }
-        : stored
-    ), this.agentDir);
-    emitScheduledTaskEvent({ type: "task_changed", taskId: task.id });
+    let updated: ScheduledTask | undefined;
+    try {
+      updated = updateTaskIfIdle(task.id, (stored) => {
+        if (stored.enabled || stored.autoPausedReason || stored.schedule.kind !== "once") return stored;
+        const next = { ...stored, enabled: true, updatedAt: this.clock().toISOString() };
+        // A scheduled tick can claim the one-time slot just before a manual run of this same
+        // task wins the run lock. If that manual run never admitted its prompt, the moment must
+        // be retryable again rather than remaining enabled with an already-consumed slot.
+        if (stored.lastScheduledFor && Date.parse(stored.lastScheduledFor) === Date.parse(stored.schedule.at)) {
+          delete next.lastScheduledFor;
+        }
+        return next;
+      }, this.agentDir);
+    } catch (error) {
+      if (isTaskRunActiveError(error)) return;
+      throw error;
+    }
+    if (updated) emitScheduledTaskEvent({ type: "task_changed", taskId: task.id });
   }
 
   /**
@@ -344,7 +439,10 @@ export class Scheduler {
   private deliveredTargetRun(task: ScheduledTask): boolean {
     const target = typeof task.targetSessionId === "string" ? task.targetSessionId : "";
     if (!target) return false;
-    return listRuns(task.id, this.agentDir).some((run) => run.sessionId === target && run.promptAccepted !== false);
+    return listRuns(task.id, this.agentDir).some((run) => (
+      (run.sessionId === target && run.promptAccepted !== false)
+      || (run.targetSessionId === target && run.promptAccepted === true)
+    ));
   }
 
   private begin(
@@ -361,6 +459,7 @@ export class Scheduler {
       startedAt,
       status: "running",
       ...(info.skippedSlots ? { skippedSlots: info.skippedSlots } : {}),
+      ...(task.targetSessionId ? { targetSessionId: task.targetSessionId } : {}),
       pid: this.pid,
     };
     if (!claimTaskRun(task.id, runId, this.agentDir, record)) {
