@@ -200,12 +200,12 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
   }, [open, count, step]);
 
   useEffect(() => {
-    if (transitionDirection !== 0 || isAnimatingRef.current || pendingWheelDirectionRef.current === null) return;
+    if (!open || transitionDirection !== 0 || isAnimatingRef.current || pendingWheelDirectionRef.current === null) return;
     const direction = pendingWheelDirectionRef.current;
     pendingWheelDirectionRef.current = null;
     const timer = window.setTimeout(() => step(direction), 0);
     return () => window.clearTimeout(timer);
-  }, [transitionDirection, step]);
+  }, [open, transitionDirection, step]);
 
   // Neighbours are fetched while the current image is being looked at, so a swipe
   // reveals a picture that is already there.
