@@ -2,7 +2,7 @@
 
 // Fork-owned: the glyphs of a file's views — `Preview / Diff / Edit`.
 //
-// The file header used to show four word tabs, then four glyph tabs in a strip. It now shows
+// The file header used to show a strip of mode tabs. It now shows
 // **one `File Mode` button** (`components/FileViewModeMenu.tsx`): the current view's mark here,
 // the words `File Mode`, a caret, and the views in a list whose rows carry these same marks. The
 // words stay where they are used: a row's label, its tooltip, and its accessible name.
