@@ -568,6 +568,65 @@ function gatewayPortOpen(port, timeoutMs = 300) {
 }
 
 /**
+ * Ask the loopback gateway for its status or lifecycle action. This never signals a process:
+ * the gateway itself validates the request and performs its own orderly shutdown.
+ */
+function requestGateway(port, method, pathname, timeoutMs = 1500) {
+  return new Promise((resolvePromise, reject) => {
+    const request = http.request({
+      host: "127.0.0.1",
+      port,
+      method,
+      path: pathname,
+      headers: { host: "127.0.0.1:" + String(port), connection: "close" },
+    }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () => {
+        const body = Buffer.concat(chunks).toString("utf8");
+        try {
+          resolvePromise(JSON.parse(body));
+        } catch {
+          reject(new Error("gateway returned an invalid response"));
+        }
+      });
+    });
+    request.setTimeout(timeoutMs, () => request.destroy(new Error("gateway request timed out")));
+    request.once("error", reject);
+    request.end();
+  });
+}
+
+/**
+ * Stop only this checkout's gateway, identified by its own status response. A listener on the
+ * configured port that does not prove this checkout's identity is left untouched.
+ */
+export async function stopOwnedHostGateway({ cwd, env = process.env }) {
+  const rawPort = Number(env.PI_WEB_GATEWAY_PORT);
+  const port = Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65_535 ? rawPort : 30141;
+  if (!await gatewayPortOpen(port)) return { stopped: false, absent: true, port };
+
+  let status;
+  try {
+    status = await requestGateway(port, "GET", "/__gateway/status");
+  } catch {
+    return { stopped: false, foreign: true, port };
+  }
+  if (status?.gateway !== "running" || status.cwd !== resolve(cwd)) {
+    return { stopped: false, foreign: true, port };
+  }
+
+  const result = await requestGateway(port, "POST", "/__gateway/shutdown", 5000);
+  if (result?.stopping !== true) throw new Error("the owned gateway did not confirm its shutdown");
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    if (!await gatewayPortOpen(port)) return { stopped: true, port };
+    await sleep(100);
+  }
+  throw new Error("the owned gateway did not release 127.0.0.1:" + String(port) + " within 10000ms");
+}
+
+/**
  * Start the gateway as a detached host-side sibling of the sandboxed worker.
  * The gateway owns Next.js and therefore must never inherit the worker's Seatbelt profile.
  */
@@ -650,7 +709,18 @@ export async function ensureRuntime(options = {}) {
   } else {
     runtime = await startDetachedRuntime({ cwd, env, logPath, timeoutMs, probe, detached: options.detached !== false });
   }
-  if (runtime?.record && !runtime.startFailed) {
+  if (options.ensureGateway === false) {
+    try {
+      const gateway = await stopOwnedHostGateway({ cwd, env });
+      if (gateway.stopped) {
+        appendFileSync(logPath, `\n[gateway-host] stopped this checkout's gateway on port ${String(gateway.port)} for a direct web launch\n`, "utf8");
+      } else if (gateway.foreign) {
+        appendFileSync(logPath, `\n[gateway-host] left port ${String(gateway.port)} untouched because its listener did not identify itself as this checkout's gateway\n`, "utf8");
+      }
+    } catch (error) {
+      appendFileSync(logPath, `\n[gateway-host] could not stop this checkout's gateway: ${error instanceof Error ? error.message : String(error)}\n`, "utf8");
+    }
+  } else if (runtime?.record && !runtime.startFailed) {
     try {
       const gateway = await ensureHostGateway({ cwd, env, logPath });
       if (gateway.started) {
