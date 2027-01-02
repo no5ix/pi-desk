@@ -140,8 +140,13 @@ test("keeps the installed web app's chrome clear of the notch", () => {
   // padding cannot reach them: the sidebar's settings row and the panel's body
   // (a file tree, a terminal) sit on the home indicator.
   assert.match(nativeThemeSource, /html\[data-standalone-safe-area\] :is\(\.sidebar-container, \.right-panel-container\) \{[\s\S]*?padding-bottom: var\(--app-safe-area-bottom\);/);
-  // The terminal's extra-keys row already pads by env(); in the app that is 0.
-  assert.match(nativeThemeSource, /html\[data-standalone-safe-area\]:not\(\[data-keyboard-open\]\) \.terminal-extra-keys \{[\s\S]*?padding-bottom: var\(--app-safe-area-bottom\);/);
+  // The terminal's extra-keys strip sits under the panel's header, not at the
+  // window's bottom edge, so the bottom inset belongs to nothing there: both the
+  // base rule and the installed-app rule pad 0 (globals.css's env() padding is
+  // overridden by the fork's rule).
+  assert.match(nativeThemeSource, /\.terminal-extra-keys \{[\s\S]*?padding-bottom: 0;/);
+  assert.match(nativeThemeSource, /html\[data-standalone-safe-area\]:not\(\[data-keyboard-open\]\) \.terminal-extra-keys \{[\s\S]*?padding-bottom: 0;/);
+  assert.doesNotMatch(nativeThemeSource, /:not\(\[data-keyboard-open\]\) \.terminal-extra-keys \{\s*padding-bottom: var\(--app-safe-area-bottom\)/);
   // The installed app's viewport comes from the manifest in Chromium, and from
   // the page's meta tag in Safari (no Safari version reads the manifest's
   // `viewport`). Both must say viewport-fit=cover: without it every safe-area

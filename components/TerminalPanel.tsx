@@ -420,13 +420,18 @@ export function TerminalPanel({ tab, active, onRestart, onClosed, onCloseError }
           </svg>
         </button>
       </header>
+      {/* The phone's keyboard panel sits at the top, directly under the panel's header, so
+          the keys and the command line stay put while the shell's keyboard opens over the
+          bottom of the screen: nothing in the panel moves when the reader taps the field.
+          The grid rows (app/native-theme.css) place the strip at row 2 and the command
+          line at row 3, the xterm keeps the last row. */}
+      {showExtraKeys && <TerminalExtraKeys modifiers={modifiers} onKey={sendExtraKey} onToggleModifier={toggleModifier} />}
+      {showComposer && <TerminalComposer onSend={sendComposerText} activate={composerActivation} onField={registerComposerField} />}
       <div>
         {error && <div className="terminal-panel-error" role="alert">{error}</div>}
         {status === "exited" && <div className="terminal-panel-exit" role="status">{exitCode === null ? t("terminal.exited") : t("terminal.exitCode", { code: exitCode })}</div>}
       </div>
       <div className="terminal-xterm"><div ref={containerRef} className="terminal-xterm-host" /></div>
-      {showComposer && <TerminalComposer onSend={sendComposerText} activate={composerActivation} onField={registerComposerField} />}
-      {showExtraKeys && <TerminalExtraKeys modifiers={modifiers} onKey={sendExtraKey} onToggleModifier={toggleModifier} />}
     </section>
   );
 }

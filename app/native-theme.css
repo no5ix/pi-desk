@@ -17671,15 +17671,24 @@ html.native-desktop :is(
      here too: the panel's header row is the panel's one header height, like the file
      list's and the file's. A fixed row that does not match its header leaves a band
      of the panel's background under a row that stops short of it. */
-  grid-template-rows: var(--panel-header-h) auto minmax(0, 1fr);
+  /* header | extra keys | command line | status | xterm. globals.css pins the
+     extra keys at row 4 and the composer's old row at 5; on a phone the keyboard
+     panel lives under the header (the phone's own keyboard opens over the
+     screen's bottom, so the keys sit at the top and never move). The xterm's
+     -2 / -1 resolves against these explicit rows and stays the last row. */
+  grid-template-rows: var(--panel-header-h) auto auto auto minmax(0, 1fr);
 }
 html.dark .terminal-panel {
   --terminal-magenta: #d8a0ed;
   --terminal-cyan: #67d5df;
 }
-/* Phone extra keys (F6) on the fork's terminal surface. */
+/* Phone extra keys (F6) on the fork's terminal surface, in the panel's second row:
+   under the header, above the command line. The strip is no longer at the window's
+   bottom edge, so globals.css's env(safe-area-inset-bottom) padding is 0 here. */
 .terminal-extra-keys {
+  grid-row: 2;
   border-top: var(--hairline) solid var(--border);
+  padding-bottom: 0;
   background: var(--surface);
 }
 .terminal-extra-keys button {
@@ -17697,25 +17706,26 @@ html.dark .terminal-panel {
    own field is xterm's one-cell helper textarea — `readOnly` until the shell connects, and
    focused by the panel on connect and on tab activation — so a tap on it is a focus that does
    not move and iOS opens nothing. This row is a real input, so it never depends on that rule.
-   `grid-row: 5` puts it under the extra keys, which globals.css pins at row 4; 16px is the
-   font size Safari needs so focusing the field does not zoom the page, the floor the chat
-   composer's inputs use. The safe-area and keyboard-open handling follows the extra-keys strip
-   (globals.css keeps the last word while a field is focused). */
+   `grid-row: 3` puts it under the extra keys (row 2), the keyboard panel's two rows sitting
+   directly under the panel's header; 16px is the font size Safari needs so focusing the field
+   does not zoom the page, the floor the chat composer's inputs use. */
 .terminal-composer {
-  grid-row: 5;
+  grid-row: 3;
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 6px 8px;
-  padding-bottom: env(safe-area-inset-bottom);
   border-top: var(--hairline) solid var(--border);
+  border-bottom: var(--hairline) solid var(--border);
   background: var(--surface);
 }
 html[data-keyboard-open] .terminal-composer {
   padding-bottom: 6px;
 }
+/* The row sits at the panel's top now, so the window's bottom inset belongs to
+   nothing here: the installed app pads it exactly like a browser tab. */
 html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
-  padding-bottom: var(--app-safe-area-bottom);
+  padding-bottom: 6px;
 }
 .terminal-composer-label {
   position: absolute;
@@ -21136,13 +21146,13 @@ html[data-standalone-safe-area] .task-cal-preview {
   }
 }
 
-/* The phone terminal's extra-keys strip already drops itself by
-   `env(safe-area-inset-bottom)`; in the installed app that reads 0 and the keys
-   land on the home indicator. `:not([data-keyboard-open])` keeps upstream's
+/* The extra-keys strip sits under the panel's header now, not at the window's
+   bottom edge, so the installed app's bottom inset belongs to nothing there:
+   same 0 as the base rule. `:not([data-keyboard-open])` keeps upstream's
    keyboard rule (globals.css, same specificity) the last word while a field is
    focused, exactly as it is in a browser tab. */
 html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-extra-keys {
-  padding-bottom: var(--app-safe-area-bottom);
+  padding-bottom: 0;
 }
 
 /* A phone's terminal: iOS opens the software keyboard only for a focus raised

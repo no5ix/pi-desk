@@ -102,8 +102,13 @@ test("the phone's command line has its own row, sized for the keyboard", () => {
   const composerStart = cssSource.indexOf(".terminal-composer {");
   assert.ok(composerStart >= 0, "native-theme.css lays the row out (the fork owns this file)");
   const composerRule = cssSource.slice(composerStart, cssSource.indexOf("}", composerStart));
-  assert.match(composerRule, /grid-row: 5;/, "under the extra keys, which globals.css pins at row 4");
+  assert.match(composerRule, /grid-row: 3;/, "the keyboard panel sits at the top: under the header's row 1 and the extra keys' row 2");
   assert.match(composerRule, /background: var\(--surface\);/, "the fork's terminal surface, not upstream's");
+  const keysStart = cssSource.indexOf(".terminal-extra-keys {");
+  assert.ok(keysStart >= 0, "native-theme.css lays the strip out too (the fork owns this file)");
+  const keysRule = cssSource.slice(keysStart, cssSource.indexOf("}", keysStart));
+  assert.match(keysRule, /grid-row: 2;/, "directly under the panel header, above the command line");
+  assert.match(keysRule, /padding-bottom: 0;/, "the window's bottom inset belongs to nothing at the panel's top");
   assert.ok(!/^\s*(left|top|width|height):/m.test(composerRule));
   const inputStart = cssSource.indexOf(".terminal-composer input {");
   assert.ok(inputStart >= 0);

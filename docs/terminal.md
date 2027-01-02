@@ -77,7 +77,9 @@ character for the chord (Option+E is `´`, Option+R is `®`), the shell receives
 that text and fzf's Option+E / Option+R — like readline's Option+F / Option+B
 word jumps — never fire. With it the PTY receives ESC + letter. xterm reads the
 option only on macOS, so Windows and Linux keep Alt as Alt, and the phone's
-CTRL / ALT latch (`lib/terminal-extra-keys.ts`) stays a separate path.
+CTRL / ALT / CMD / SHIFT latch (`lib/terminal-extra-keys.ts`) stays a separate
+path: CMD is Meta (the CSI alt bit, the ESC prefix on plain keys), SHIFT is the
+US layout's shift (letters up, digits to symbols, CSI bit 1, SHIFT+Tab = backtab).
 
 The option covers only part of the chord set, so the panel's
 `attachCustomKeyEventHandler` completes it (`macOptionSequence()` in
@@ -122,15 +124,18 @@ so every other tap found it focused, fired no focus event, and opened nothing
   handler is built from) and `pointerup` stands down when `touchend` already
   focused, so a browser that fires both focuses once.
 - **The panel grows a visible, always-editable command line**
-  (`components/TerminalComposer.tsx`, shown on `(pointer: coarse)`, in row 5 of
-  the panel grid under the extra-keys strip). It depends on no focus rule: the
+  (`components/TerminalComposer.tsx`, shown on `(pointer: coarse)`, in row 3 of
+  the panel grid under the extra-keys strip — the phone's keyboard panel (the
+  strip's row 2 and the command line's row 3) sits directly under the panel's
+  header, so the soft keyboard opening at the screen's bottom covers the
+  terminal's tail and never the keys). It depends on no focus rule: the
   tap focuses a field Safari renders. It is never `readOnly` — not while the
   shell connects — `enterKeyHint="send"` makes the phone's own return key send,
   16px is the app's zoom floor, the label is `useId()`-bound, and the button
   prevents `pointerdown` / `mousedown` so it never takes the focus and the
   keyboard stays between commands. Send is the panel's `sendComposerText`: the
-  text as typed, then Enter; a latched CTRL / ALT applies to a single character
-  like a typed key. It answers `false` when the shell is not there to take input
+  text as typed, then Enter; a latched CTRL / ALT / CMD / SHIFT applies to a
+  single character like a typed key. It answers `false` when the shell is not there to take input
   (`connectedRef`), and the row keeps the command the user typed.
 
 The helper field still has to be a field Safari renders, so

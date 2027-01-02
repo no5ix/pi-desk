@@ -3,6 +3,7 @@
 import { useEffect, useRef, useSyncExternalStore, type PointerEvent } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import {
+  isTerminalModifier,
   TERMINAL_EXTRA_KEY_ROWS,
   TERMINAL_REPEATING_KEYS,
   type TerminalExtraKey,
@@ -11,7 +12,7 @@ import {
 } from "@/lib/terminal-extra-keys";
 
 const KEY_LABELS: Record<TerminalExtraKey | TerminalModifier, string> = {
-  Escape: "ESC", "/": "/", "-": "-", Home: "HOME", ArrowUp: "↑", End: "END", PageUp: "PGUP",
+  Escape: "ESC", cmd: "CMD", shift: "SHIFT", Home: "HOME", ArrowUp: "↑", End: "END", PageUp: "PGUP",
   Tab: "TAB", ctrl: "CTRL", alt: "ALT", ArrowLeft: "↓", ArrowDown: "↓", ArrowRight: "↑", PageDown: "PGDN",
 };
 
@@ -70,7 +71,7 @@ export function TerminalExtraKeys({ modifiers, onKey, onToggleModifier }: Props)
     event.preventDefault();
     if (event.button !== 0) return;
     stopRepeat();
-    if (key === "ctrl" || key === "alt") {
+    if (isTerminalModifier(key)) {
       onToggleModifier(key);
       return;
     }
@@ -86,7 +87,7 @@ export function TerminalExtraKeys({ modifiers, onKey, onToggleModifier }: Props)
   return (
     <div className="terminal-extra-keys" role="toolbar" aria-label={t("terminal.extraKeys")}>
       {TERMINAL_EXTRA_KEY_ROWS.flat().map((key) => {
-        const modifier = key === "ctrl" || key === "alt";
+        const modifier = isTerminalModifier(key);
         return (
           <button
             key={key}
