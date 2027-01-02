@@ -184,6 +184,14 @@ async function withGateway(env, run) {
     never,
     status,
     output,
+    shutdown: async () => {
+      const request = client(ready.gatewayPort);
+      request.send("POST /__gateway/shutdown HTTP/1.1\\r\\nHost: 127.0.0.1:" + String(ready.gatewayPort)
+        + "\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n");
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline && !request.text().includes("\\"stopping\\":true")) await sleep(25);
+      return request.text();
+    },
     client: () => client(ready.gatewayPort),
     request: async (path = "/") => {
       const tab = client(ready.gatewayPort);
@@ -209,8 +217,10 @@ async function withGateway(env, run) {
     // The launcher is the gateway's detached child: it survives the gateway's own death in the
     // fixture, so this file cleans up the whole temp tree's processes by name.
     spawnSync("pkill", ["-f", join(dir, "scripts")]);
-    child.kill("SIGKILL");
-    await new Promise((resolveExit) => child.once("exit", resolveExit));
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+      await new Promise((resolveExit) => child.once("exit", resolveExit));
+    }
     rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -311,5 +321,24 @@ test("a run in progress defers the stop instead of cutting the page's streams", 
     assert.ok(status.idle.stopInMs > 0, "the deferral re-arms, so the rule is not disarmed by the run");
     await gw.never(/STUB_NEXT_SIGTERM/, 3_000);
     assert.equal(await gw.portOpen(), true, "a page reading a live run keeps its server");
+  });
+});
+
+
+test("a local shutdown request closes the gateway and its owned Next.js without stopping the runtime", async () => {
+  await withGateway({ PI_WEB_GATEWAY_IDLE_TIMEOUT_MS: "0", PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS: "0" }, async (gw) => {
+    assert.match(await gw.request(), /stub-next/);
+    assert.equal(await gw.portOpen(), true);
+    const status = await gw.status();
+    assert.equal(status.cwd, gw.dir, "the status identifies the checkout that owns this gateway");
+
+    const response = await gw.shutdown();
+    assert.match(response, /202 Accepted/);
+    assert.match(response, /"stopping":true/);
+
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline && await portOpen(gw.port)) await sleep(50);
+    assert.equal(await portOpen(gw.port), false, "the gateway releases its listener");
+    assert.equal(await gw.portOpen(), false, "the gateway closes its owned Next.js child");
   });
 });
