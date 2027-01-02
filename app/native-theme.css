@@ -11630,7 +11630,7 @@ html.dark {
    the same file) sits on the same page. Keep the list on roles only. */
 .file-viewer-shell,
 .file-viewer-content,
-.file-source-view,
+
 .file-editor-host,
 .markdown-file-preview {
   --bg: var(--editor-bg);
@@ -11758,7 +11758,7 @@ html.dark {
 /* syntax highlighter line numbers */
 .markdown-body span.linenumber,
 span.linenumber,
-.file-source-view span.linenumber {
+
   color: var(--vscode-editor-line-number) !important;
   font-style: normal !important;
 }
@@ -26185,7 +26185,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 /* Monaco's scrollbars are the app's scrollbars, not Monaco's — the `Edit` panel and the
    `Diff` tab alike. The ink is already one token — `scripts/build-ayu-monokai.mjs` paints
    the light slider with `--scroll-thumb` — but Monaco draws it 10px wide, square and behind
-   a shadow, so on paper it read as a heavy bar beside the Source view's thin rounded thumb.
+   a shadow, so on paper it read as a heavy bar beside the file content pane's thin rounded thumb.
    The slider takes the app's thumb: the same ink, the 2px transparent border that thins it,
    the pill radius, no shadow. Three-class selectors outrank the two-class rules the theme
    generates for `.slider`; the shadow needs `!important` because Monaco injects its theme
@@ -28265,10 +28265,6 @@ button.workspace-search-file-head:hover {
 @keyframes reveal-line-flash {
   from { background: color-mix(in srgb, var(--accent) 38%, transparent); }
   to { background: color-mix(in srgb, var(--accent) 0%, transparent); }
-}
-
-.file-source-line.is-revealed {
-  animation: reveal-line-flash var(--reveal-flash) ease-out;
 }
 
 .editor-revealed-line {
