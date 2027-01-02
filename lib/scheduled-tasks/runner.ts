@@ -8,15 +8,6 @@ import { errorMessage } from "../errors.ts";
 /** Custom session entry that marks a session as the output of a scheduled run. */
 export const SCHEDULED_RUN_ENTRY_TYPE = "pi-web:scheduled-run";
 
-/**
- * The head start a timer-dispatched Send Later run gives the browser between the
- * `run_preparing` frame and the prompt admission, so a connected page can play the
- * Send Now entrance before the transcript starts filling. It covers the entrance
- * itself (`prompt-entrance.ts` measures 420 ms) plus a frame round trip and paint;
- * with no page connected the unattended run proceeds after this bounded grace.
- */
-export const SEND_LATER_PRESENTATION_GRACE_MS = 900;
-
 /** What the runner needs from an AgentSessionWrapper; tests substitute a stub. */
 export interface RunnerSession {
   send(command: Record<string, unknown>): Promise<unknown>;
@@ -242,9 +233,8 @@ export async function executeRun(
     abortTimer = setTimeout(() => {
       timedOut = true;
       if (!session) return resolve();
-      // A Send Later run shares the reader's own conversation. The scheduled limit is this
-      // run's watch over the prompt, never a licence to end a run the reader started: a
-      // targeted session is aborted only for the plain prompt this run itself admitted.
+      // A targeted Send Later is a user steer, never a run the scheduler may abort. Other
+      // targeted prompts also avoid aborting the conversation when their admission is pending.
       if (targetSessionId && (isSendLaterTask(task) || followUpQueued || !promptAdmitted)) return resolve();
       void session.send({ type: "abort" }).catch(() => undefined);
       graceTimer = setTimeout(resolve, deps.abortGraceMs ?? DEFAULT_ABORT_GRACE_MS);
@@ -371,11 +361,8 @@ export async function executeRun(
       }
     });
 
-    // A conversation with a run in flight refuses a bare prompt ("Agent is already
-    // processing"); pi's own answer is to queue it. `streamingBehavior: "followUp"` is
-    // exactly that: while streaming pi queues, while idle pi ignores the flag and starts
-    // directly (agent-session.js passes the behaviour only `isStreaming`), so the flag is
-    // safe by state and the pre-send read only chooses how the run watches for its end.
+    // Non-Send-Later targeted tasks retain their existing follow-up behavior. Send Later
+    // deliberately takes the separate steer path below, matching the composer's manual action.
     let targetBusy = targetSessionId !== null
       && typeof session.isRunning === "function"
       && session.isRunning() === true;
