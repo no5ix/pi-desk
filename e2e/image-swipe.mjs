@@ -199,14 +199,14 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
     const loneBox = await page.locator(".image-preview-image").boundingBox();
     await page.mouse.click(Math.round(loneBox.x + loneBox.width / 2), Math.round(loneBox.y + loneBox.height / 2));
     await page.waitForTimeout(260);
-    assert.equal((await page.evaluate(read)).open, false, \`${name}: a lone picture closes on a tap too\`);
+    assert.equal((await page.evaluate(read)).open, false, `${name}: a lone picture closes on a tap too`);
 
     // Clicking the preview surface away from the image also dismisses the dialog.
     await page.locator(".markdown-body [data-image-preview-src]").click();
     await page.waitForTimeout(260);
     await page.locator(".image-preview-dialog").click({ position: { x: 8, y: 8 } });
     await page.waitForTimeout(260);
-    assert.equal((await page.evaluate(read)).open, false, \`${name}: clicking anywhere in the preview closes it\`);
+    assert.equal((await page.evaluate(read)).open, false, `${name}: clicking anywhere in the preview closes it`);
 
     await context.close();
   }
@@ -271,7 +271,7 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
     assert.equal(arrowed.label, "1 / 3", `${name}: the arrow keys travel the ring too (${arrowed.label})`);
     await page.keyboard.press("ArrowLeft");
     await page.waitForTimeout(260);
-    assert.equal((await page.evaluate(read)).label, "3 / 3", \`${name}: and backwards\`);
+    assert.equal((await page.evaluate(read)).label, "3 / 3", `${name}: and backwards`);
 
     // A new physical flick during the current slide animation is queued, not lost.
     await page.mouse.wheel(120, 0);
@@ -280,7 +280,7 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
     await page.waitForTimeout(80);
     await page.mouse.wheel(120, 0);
     await page.waitForTimeout(560);
-    assert.equal((await page.evaluate(read)).label, "2 / 3", \`${name}: a second flick during animation is preserved\`);
+    assert.equal((await page.evaluate(read)).label, "2 / 3", `${name}: a second flick during animation is preserved`);
 
     await page.keyboard.press("Escape");
     await page.waitForTimeout(260);
