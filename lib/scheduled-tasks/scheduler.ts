@@ -5,6 +5,7 @@ import { decideSlot } from "./catch-up";
 import { emitScheduledTaskEvent } from "./events";
 import { acquireLease, isPidAlive, readLeaseInfo, releaseLease, type LeaseInfo } from "./lease";
 import { executeRun, type RunnerDeps, type RunOutcome } from "./runner";
+import { isSendLaterTask } from "../send-later.ts";
 import {
   appendRun,
   claimScheduledSlot,
@@ -212,9 +213,11 @@ export class Scheduler {
       this.recordSkipped(task, decision.scheduledFor, "overlap", decision.skippedSlots);
       return;
     }
-    // A session-level overlap is not a skipped delivery: leave the slot untouched so it
-    // runs after the earlier task targeting this conversation.
-    if (task.targetSessionId && this.hasLiveTargetRun(task.targetSessionId)) return;
+    // Send Later is a steer submission, not a scheduled assistant run that owns the
+    // conversation until generation ends. Let every due Send Later reach the session wrapper;
+    // its prompt-admission queue preserves submission order while Pi handles the active run.
+    // Other targeted task types retain the conversation-wide exclusion.
+    if (!isSendLaterTask(task) && task.targetSessionId && this.hasLiveTargetRun(task.targetSessionId)) return;
     // Over the cap: leave the slot unclaimed so a later tick picks it up.
     if (this.active.size >= MAX_CONCURRENT_RUNS) return;
     // Snapshot this task's run IDs after the preflight checks. If a manual run of the same
@@ -372,7 +375,7 @@ export class Scheduler {
     const task = getTask(taskId, this.agentDir);
     if (!task) throw new RunRejectedError("not_found", "Task not found");
     if (this.hasLiveRun(taskId)) throw new RunRejectedError("already_running", "This task is already running");
-    if (task.targetSessionId && this.hasLiveTargetRun(task.targetSessionId)) {
+    if (!isSendLaterTask(task) && task.targetSessionId && this.hasLiveTargetRun(task.targetSessionId)) {
       throw new RunRejectedError("already_running", "Another scheduled message is already running in this conversation");
     }
     if (this.deliveredTargetRun(task)) {
@@ -462,7 +465,12 @@ export class Scheduler {
       ...(task.targetSessionId ? { targetSessionId: task.targetSessionId } : {}),
       pid: this.pid,
     };
-    if (!claimTaskRun(task.id, runId, this.agentDir, record)) {
+    if (!claimTaskRun(task.id, runId, this.agentDir, record, {
+      // Each Send Later is an independent task, but multiple tasks may steer the same
+      // conversation. The AgentSessionWrapper serializes prompt admission; do not hold a
+      // conversation-wide lock across assistant generation.
+      lockTargetSession: !isSendLaterTask(task),
+    })) {
       if (!getTask(task.id, this.agentDir)) throw new RunRejectedError("not_found", "Task not found");
       throw new RunRejectedError("already_running", "This task is already running in another process");
     }
