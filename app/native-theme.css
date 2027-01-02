@@ -48,11 +48,12 @@
      `--accent-contrast` (white on paper) cannot be the ink of the Send's glyph. */
   --supervisor-on-ink: #cdc12d;
   --supervisor-on-glyph-ink: #24230f;
-  /* Send Later's dashed stroke. The armed card's edge, the moment's pill and its clear ×,
-   * and the waiting prompt's bubble in the conversation are the same promise, so they name
-   * one border shorthand and cannot drift. It is a token because the composer's own edge
-   * width lives inside `.chat-composer` and is not readable from a row of the transcript. */
-  --send-later-edge: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border));
+  /* Send Later's dashed stroke: the exact edge of the queued steering panel
+   * (`.composer-queue-panel`: `1px dashed var(--border)`). A waiting prompt and the
+   * queued steering rows are the same promise — messages not sent yet, waiting above the
+   * composer's solid card — so they name one border shorthand and cannot drift. The dash
+   * needs a full pixel: at the retina `--hairline` of 0.5px a dashed pattern is invisible. */
+  --send-later-edge: 1px dashed var(--border);
   /* The inset every card docked above the composer takes from the chat column's edges: the
    * Task Progress band, the live "Edited files" band, the chat's "needs the computer" row and
    * the composer's own shell name this one token, so those cards are one column on every
@@ -15458,9 +15459,12 @@ html.native-desktop :is(
   overscroll-behavior: contain;
   pointer-events: auto;
   padding: 7px 12px;
+  /* The same surface as the queued steering panel: a waiting prompt and the queued rows are
+     one set of not-yet-sent messages, so the bubble wears the panel's `--surface` plate and
+     the `--send-later-edge` dash, not the user's own `--user-bg` bubble ink. */
   border: var(--send-later-edge);
   border-radius: var(--radius-lg);
-  background: var(--user-bg);
+  background: var(--surface);
   color: var(--text);
   font-size: var(--fs-title);
   line-height: 1.55;

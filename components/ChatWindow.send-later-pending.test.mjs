@@ -79,6 +79,16 @@ test("the send-later dock band is the composer's own centred column", () => {
   assert.match(bubble, /pointer-events:\s*auto/, "the prompt can be scrolled directly without expanding it");
   assert.match(bubble, /overflow-y:\s*auto/, "the prompt is always scrollable");
   assert.match(bubble, /overscroll-behavior:\s*contain/, "scrolling the prompt does not chain into the conversation");
+  // The bubble is the queued steering panel's surface: a waiting prompt and the queued rows are
+  // one set of not-yet-sent messages above the composer's solid card, so the bubble wears the
+  // panel's `--surface` plate and the panel's own dashed edge (the token names the shorthand).
+  const queuePanel = cssRule(css, ".composer-queue-panel");
+  assert.match(bubble, /background:\s*var\(--surface\)/, "the bubble takes the queue panel's surface");
+  assert.match(queuePanel, /background:\s*var\(--surface\)/, "the queue panel keeps that surface");
+  assert.match(bubble, /border:\s*var\(--send-later-edge\)/, "the bubble's edge is the shared token");
+  assert.match(queuePanel, /border:\s*1px dashed var\(--border\)/, "the queue panel's edge is the neutral dash");
+  assert.match(css, /--send-later-edge:\s*1px dashed var\(--border\);/,
+    "the token IS the queue panel's shorthand: the two edges cannot drift");
   assert.ok(!css.includes(".send-later-pending-bubble.is-expanded"), "the old expanded-only scroll state is gone");
   assert.ok(!pendingSource.includes("send-later-pending-expand"), "the long-prompt arrow control is gone");
   assert.ok(!pendingSource.includes("aria-expanded={expanded}"), "the prompt no longer has an expand state");
