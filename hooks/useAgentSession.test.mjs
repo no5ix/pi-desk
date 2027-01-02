@@ -1226,15 +1226,17 @@ test("Send Later takes the ordinary send's beats: fold, optimistic dock row, ent
     source.indexOf("  const handleSendNowTask = useCallback"),
   );
   const optimisticIndex = sendLaterSource.indexOf("setSendLaterOptimistic({");
-  const gateIndex = sendLaterSource.indexOf("await entranceDone;");
+  const gateIndex = sendLaterSource.indexOf("await Promise.all([entranceDone, targetSessionPromise]);");
   const createIndex = sendLaterSource.indexOf("const createdTask = await createSendLaterTask");
   const retireIndex = sendLaterSource.indexOf("setSendLaterOptimistic(null);\n      void refreshScheduledTasks()");
 
   assert.ok(optimisticIndex >= 0, "the dock row is armed for the prompt the moment the press is taken");
   assert.ok(optimisticIndex < gateIndex && gateIndex < createIndex,
-    "the create waits for the prompt to land in its dock row, and for nothing else");
-  assert.doesNotMatch(sendLaterSource, /ensureNewSession\(\)/,
-    "no conversation is minted at schedule time: the task names the folder and the runner opens the conversation at the moment — a mid-schedule navigation let the promoted page re-send the prompt for real");
+    "the create waits for the prompt to land in its dock row - and for the conversation reservation, run alongside the entrance - and for nothing else");
+  assert.match(sendLaterSource, /const targetSessionPromise = targetSessionId[\s\S]*?: ensureNewSession\(\);/,
+    "a provisional page's conversation is reserved in the same beat the row enters: every scheduled message from this page targets one durable session, so a mid-schedule navigation cannot make the promoted page re-send the prompt for real");
+  assert.match(sendLaterSource, /sessionId: targetSessionId,/,
+    "the create names the reserved conversation: the task belongs to this page, not to whichever conversation the moment opens");
   assert.ok(retireIndex > createIndex, "the real card replaces the optimistic row in place");
   assert.match(sendLaterSource, /armPromptEntrance\(optimisticKey\)/,
     "the prompt animates from the composer into the dock row");
@@ -1278,16 +1280,24 @@ test("Send now on a folder-targeted task: the row is the click's answer, the run
     "the match consumes the adjacent row: the prompt prints once and the tail slot takes the entry id");
 });
 
-test("a folder-targeted schedule marks its page as the waiting card's home", () => {
-  // The card belongs to the page that scheduled it (the per-cwd browser record in
-  // lib/send-later.ts); a fresh New session of the folder clears the record and opens clean,
-  // and the sidebar's synthetic row marks a page before opening it.
+test("a folder-targeted schedule lands on this page: publish, then promote the reserved conversation", () => {
+  // The card belongs to the conversation the schedule reserved: the create carries
+  // `sessionId: targetSessionId`, the create response is published immediately (the real
+  // card replaces the optimistic dock row without waiting on the list read), and the
+  // provisional New Session page is promoted to the reserved id only after the task exists
+  // (d02b3a3a7). The sidebar row's own click re-claims a page for a task whose conversation
+  // the app has never opened - the per-cwd record write in components/AppShell.tsx
+  // markSendLaterDockPage, pinned by components/SessionSidebar.send-later.test.mjs.
   const sendLaterSource = source.slice(
     source.indexOf("  const handleSendLater = useCallback"),
     source.indexOf("  const handleSendNowTask = useCallback"),
   );
-  assert.match(sendLaterSource, /if \(!targetSessionId\) markSendLaterDockPage\(cwdForTask, createdTask\.task\.id\);/,
-    "the schedule publishes the task, then claims this page as the card's home");
+  assert.match(sendLaterSource, /sessionId: targetSessionId,/,
+    "the schedule publishes the task, and the task names this page's reserved conversation");
+  const publishIndex = sendLaterSource.indexOf("upsertScheduledTask(createdTask.task);");
+  const promoteIndex = sendLaterSource.indexOf("promoteNewSession(targetSessionId, 0, message);");
+  assert.ok(publishIndex >= 0 && promoteIndex > publishIndex,
+    "the task is published first, then the page is claimed as the card's home by the promotion");
 });
 
 test("the stream follow never scrolls the pinned prompt row", () => {
