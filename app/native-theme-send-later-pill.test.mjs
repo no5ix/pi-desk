@@ -5,10 +5,12 @@ import { readFileSync } from "node:fs";
 const css = readFileSync(new URL("./native-theme.css", import.meta.url), "utf8");
 
 function rule(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = css.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`));
-  assert.ok(match, `missing CSS rule: ${selector}`);
-  return match[1];
+  const start = css.indexOf(selector);
+  assert.notEqual(start, -1, `missing CSS rule: ${selector}`);
+  const open = css.indexOf("{", start);
+  const close = css.indexOf("}", open);
+  assert.ok(open > start && close > open, `malformed CSS rule: ${selector}`);
+  return css.slice(open + 1, close);
 }
 
 function declaration(body, property) {
