@@ -29643,7 +29643,7 @@ html.dark .res-arch-total--app { background: var(--res-arch-total-bg); }
   transform: translate3d(-33.333333%, 0, 0);
 }
 .image-preview-track[data-transitioning="true"] {
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .image-preview-track[data-direction="1"] {
   transform: translate3d(-66.666667%, 0, 0);
