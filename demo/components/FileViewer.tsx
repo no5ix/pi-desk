@@ -1114,7 +1114,7 @@ function TextFileViewer({
   }, [displayMode, gitDiffResolved, hasGitDiff, updateDisplayMode]);
 
   // Wait for the git request before restoring diff mode so the unresolved
-  // placeholder cannot immediately demote it back to source.
+  // placeholder cannot immediately demote it back to Preview.
   useEffect(() => {
     if (requestedInitialDisplayMode === "diff" && hasGitDiff && !autoDiffAppliedRef.current) {
       autoDiffAppliedRef.current = true;
