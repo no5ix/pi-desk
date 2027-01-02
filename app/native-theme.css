@@ -9291,7 +9291,7 @@ html.dark {
   padding: 0 12px;
   border: var(--hairline) solid color-mix(in srgb, var(--queue-hue) 38%, transparent);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--queue-hue) 12%, transparent);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
   color: color-mix(in srgb, var(--queue-hue) 72%, var(--text));
   font-size: var(--fs-small);
   font-weight: var(--fw-semibold);
@@ -15160,7 +15160,7 @@ html.native-desktop :is(
   padding: 4px 10px;
   border: var(--hairline) solid color-mix(in srgb, var(--queue-hue) 38%, transparent);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  background: color-mix(in srgb, var(--queue-hue) 12%, transparent);
   color: var(--text-muted);
   font-size: var(--fs-caption);
   font-family: var(--font-mono);
