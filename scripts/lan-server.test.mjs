@@ -6,6 +6,7 @@ import test from "node:test";
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const source = readFileSync(new URL("./lan-server.mjs", import.meta.url), "utf8");
 const devServerSource = readFileSync(new URL("./dev-server.mjs", import.meta.url), "utf8");
+const runtimeSource = readFileSync(new URL("../bin/runtime.mjs", import.meta.url), "utf8");
 
 test("the LAN scripts start Next through the launcher that marks the server as exposed", () => {
   assert.equal(pkg.scripts["dev:lan"], "node scripts/lan-server.mjs dev");
@@ -23,6 +24,15 @@ test("the LAN scripts start Next through the launcher that marks the server as e
     source.indexOf("await stopOwnedHostGateway({ cwd: root })") < source.indexOf("resolveServerPort("),
     "the owned gateway is stopped before the direct LAN port is allocated",
   );
+});
+
+test("ensureGateway false skips gateway startup without taking gateway lifecycle ownership", () => {
+  const start = runtimeSource.indexOf("export async function ensureRuntime");
+  const end = runtimeSource.indexOf("export function runtimeLaunchLine", start);
+  assert.ok(start >= 0 && end > start, "ensureRuntime source boundaries are present");
+  const ensureRuntimeSource = runtimeSource.slice(start, end);
+  assert.match(ensureRuntimeSource, /options\.ensureGateway !== false/);
+  assert.doesNotMatch(ensureRuntimeSource, /stopOwnedHostGateway/);
 });
 
 test("dev:lan resolves the Tailscale MagicDNS hostname into allowedDevOrigins", () => {
