@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ensureRuntime, runtimeLaunchLine, openNextServerLog, LOG_MAX_BYTES, LOG_KEEP_BYTES, trackDevServerChild, armDevServerRecordCleanup } from "../bin/runtime.mjs";
+import { ensureRuntime, stopOwnedHostGateway, runtimeLaunchLine, openNextServerLog, LOG_MAX_BYTES, LOG_KEEP_BYTES, trackDevServerChild, armDevServerRecordCleanup } from "../bin/runtime.mjs";
 import { applyTailscaleDevHostname } from "../bin/tailscale-dev-origin.mjs";
 
 const require = createRequire(import.meta.url);
@@ -50,8 +50,10 @@ try {
   // The same allocation as the loopback launchers, probed on the host this one binds, so a
   // second checkout on an exposed port walks up from 30141 too.
   const portEnv = { ...process.env };
-  if (requestedPort === undefined && !portEnv.PI_WEB_PORT && !portEnv.PORT && !portEnv.npm_config_port
-    && portEnv.PI_WEB_DISABLE_GATEWAY !== "1") portEnv.PI_WEB_PORT = "30142";
+  if (requestedPort === undefined && !portEnv.PI_WEB_PORT && !portEnv.PORT && !portEnv.npm_config_port) {
+    // LAN mode serves Next directly; the gateway is deliberately not part of this launch path.
+    portEnv.PI_WEB_PORT = "30141";
+  }
   port = await resolveServerPort({ env: portEnv, explicitPort: requestedPort, host: HOSTNAME });
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
@@ -63,11 +65,19 @@ try {
 process.env.PI_WEB_GATEWAY_NEXT_MODE ??= mode;
 if (!scriptArgs.includes("--no-runtime")) {
   try {
-    const runtime = await ensureRuntime({ cwd: root });
+    const runtime = await ensureRuntime({ cwd: root, ensureGateway: false });
     console.log(runtimeLaunchLine(runtime, { cwd: root, scope: "local only" }));
   } catch (error) {
     console.error(`[pi-web] the Pi SDK runtime did not start: ${error instanceof Error ? error.message : String(error)}`);
     console.error("[pi-web] sessions cannot be created until it does · retry with: npm run runtime");
+  }
+} else {
+  try {
+    const gateway = await stopOwnedHostGateway({ cwd: root });
+    if (gateway.stopped) console.log(`[pi-web] stopped this checkout's host gateway on port ${String(gateway.port)} for direct LAN serving`);
+    else if (gateway.foreign) console.warn(`[pi-web] left port ${String(gateway.port)} untouched because its listener is not this checkout's gateway`);
+  } catch (error) {
+    console.warn(`[pi-web] could not stop this checkout's host gateway: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
