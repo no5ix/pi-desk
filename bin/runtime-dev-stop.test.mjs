@@ -77,6 +77,27 @@ test("the dev-server record round-trips and clears only for its own launcher", (
   assert.equal(readDevServerRecord(cwd, env), null);
 });
 
+test("dev:stop stops a persistent LAN supervisor even when its Next.js child is asleep", async (t) => {
+  const dir = stateDir(t);
+  const env = envFor(dir);
+  const cwd = join(dir, "checkout");
+  const launcherScript = join(dir, "lan-server.mjs");
+  writeFileSync(launcherScript, "setInterval(() => {}, 1000);\\n");
+  const launcher = spawnWaiter(t, [launcherScript]);
+  await waitFor(() => alive(launcher.pid), 2_000, "the LAN supervisor stand-in to start");
+  writeDevServerRecord(cwd, {
+    launcherPid: launcher.pid,
+    pid: null,
+    port: 30141,
+    launcher: "lan-server.mjs",
+    supervisorOnly: true,
+  }, env);
+  const result = await stopDevServer({ cwd, env, graceMs: 3_000 });
+  assert.equal(result.stopped, true, JSON.stringify(result));
+  assert.equal(alive(launcher.pid), false, "the persistent supervisor exited");
+  assert.equal(readDevServerRecord(cwd, env), null, "the supervisor record was cleared");
+});
+
 test("stopDevServer with no record reports the absence instead of inventing a stop", async (t) => {
   const dir = stateDir(t);
   const result = await stopDevServer({ cwd: join(dir, "checkout"), env: envFor(dir) });
