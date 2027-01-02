@@ -85,7 +85,7 @@ test("TextFileViewer resolves the preview default before the first content rende
   const block = functionBlock("TextFileViewer", null);
   // The path is part of the initial-mode resolution, so a markdown file's very
   // first render after the fetch is already the preview. Deciding the default
-  // after the contents arrived painted the source view for a frame first.
+  // after the contents arrived painted the wrong view for a frame first.
   assert.match(block, /resolveInitialFileDisplayMode\(initialState, initialDisplayMode, filePath, host\)/);
   assert.match(block, /useState<DisplayMode>\(requestedInitialDisplayMode\)/);
   assert.doesNotMatch(block, /updateDisplayMode\("preview"\)/);
@@ -123,7 +123,7 @@ test("a Markdown buffer previews its own words, and offers Preview beside Edit",
   assert.match(block, /shouldRenderMarkdownPreview \? normalizeDisplayMath\(previewWords\) : ""/);
   assert.match(block, /shouldRenderMarkdownPreview \? parseFrontmatter\(previewWords\) : null/);
   // The view list: a buffer with a rendered form offers Preview beside Edit; one
-  // without it stays the editor it opens as. No source, no diff — there is no
+  // without it stays the editor it opens as. No diff — there is no
   // record of either for a document the repository has never seen.
   assert.match(block, /\? \(hasPreview \? \["preview" as const, "edit" as const\] : \["edit" as const\]/);
   // The menu's open-time re-check asks the repository for nothing a buffer has no
