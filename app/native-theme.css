@@ -15288,33 +15288,25 @@ html.native-desktop :is(
   opacity: 0.5;
   cursor: default;
 }
-/* The round actions ARRIVE, they do not sit there from the row's first frame. The band opens on
- * the prepare row's own curve (composer-prepare-row): the track unfolds and the pill fades with
- * it, and send-now, edit and × then grow into their plates outward from the pill — a fade, a
- * small rise, a scale up to the full 26px disc. Popping three solid plates onto the band at full
- * size, beside a pill that fades, read as three hard cuts. The delays count from the row's last
- * child, so the order rises left to right in both shapes of the row, with the edit button and
- * without it. A row that joins an already-open band (a second prompt queued, the optimistic
- * Creating card replaced by the real one) mounts under the open band's `is-open`, so the same
- * rules run at that row's mount. `backwards` holds each plate at its `from` state through its
- * delay — no glyph ever paints where its plate has not arrived, and nothing is left applied
- * after the run: the resting button is the declared one. */
-.composer-prepare-row.is-open .send-later-pending-row > .composer-send-later-action {
-  animation: send-later-action-in calc(var(--dur-prepare-row) * 0.7) var(--ease-native) backwards;
+/* The pill and its round actions ARRIVE as one row, in the same beat — the asked rule: press
+ * Send with the moment armed and the time pill, send-now, edit and × appear at the same time,
+ * never one after another. The row (the pill capsule and all three plates together) fades,
+ * rises 4px and settles from a slightly smaller box into its resting measure, so the moment and
+ * its controls land as one object instead of four hard cuts. No per-button delays: an order
+ * rising outward from the pill read as the buttons trailing the pill, and the reader named that
+ * exactly — "should appear at the same time". The scale stays shallow (0.92) because the row
+ * carries mono text; deep scaling blurs the time while it flies. A row that joins an
+ * already-open band (a second prompt queued, the optimistic Creating card replaced by the real
+ * one) mounts under the open band's `is-open`, so the same rule runs at that row's mount.
+ * `backwards` holds the row at its `from` state for the animation's first frame and nothing is
+ * left applied after the run: the resting row is the declared one. */
+.composer-prepare-row.is-open .send-later-pending-row {
+  animation: send-later-row-in calc(var(--dur-prepare-row) * 0.75) var(--ease-native) backwards;
 }
-.composer-prepare-row.is-open .send-later-pending-row > .composer-send-later-action:nth-last-child(3) {
-  animation-delay: 90ms;
-}
-.composer-prepare-row.is-open .send-later-pending-row > .composer-send-later-action:nth-last-child(2) {
-  animation-delay: 130ms;
-}
-.composer-prepare-row.is-open .send-later-pending-row > .composer-send-later-action:nth-last-child(1) {
-  animation-delay: 170ms;
-}
-@keyframes send-later-action-in {
+@keyframes send-later-row-in {
   from {
     opacity: 0;
-    transform: translateY(3px) scale(0.55);
+    transform: translateY(4px) scale(0.92);
   }
   to {
     opacity: 1;
@@ -15322,7 +15314,7 @@ html.native-desktop :is(
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .composer-prepare-row.is-open .send-later-pending-row > .composer-send-later-action {
+  .composer-prepare-row.is-open .send-later-pending-row {
     animation: none;
   }
 }

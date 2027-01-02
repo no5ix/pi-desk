@@ -150,24 +150,23 @@ test("send now plays the ordinary send's animations and marks the sidebar at the
     "the running mark and the live tier follow the overlay");
 });
 
-test("the waiting row's send-now, edit and × animate in, not pop", () => {
-  // The ask: on the Send Later message pill the send-now, edit and × "should have a proper and
-  // smooth appearance animation". Three solid plates at full size beside a pill the band fades
-  // was three hard cuts. They grow into their plates outward from the pill — fade, small rise,
-  // scale up to the full disc — and the delays are counted from the row's last child, so the
-  // order rises left to right both with and without the row's edit button.
-  const appear = cssRule(css, ".composer-prepare-row.is-open .send-later-pending-row > .composer-send-later-action");
-  assert.match(appear, /animation: send-later-action-in /, "the row's round actions carry an appearance animation");
-  assert.match(appear, /backwards/, "a plate is hidden for the length of its delay, so no glyph paints early");
-  for (const n of [1, 2, 3]) {
-    const step = cssRule(css, `.composer-prepare-row.is-open .send-later-pending-row > .composer-send-later-action:nth-last-child(${n})`);
-    assert.match(step, /animation-delay: \d+ms/, `the ${n}nd/rd/th action is delayed into the stagger`);
-  }
-  const keyframes = cssRule(css, "@keyframes send-later-action-in");
-  assert.match(keyframes, /opacity: 0/, "the plate fades in");
-  assert.match(keyframes, /transform: translateY\([^)]+\) scale\(/, "the plate rises and scales into place");
-  assert.ok(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.composer-prepare-row\.is-open \.send-later-pending-row > \.composer-send-later-action \{\s*animation: none;/.test(css),
-    "the reduced-motion reader gets the plates at rest, no flight");
+test("the waiting row's pill and its send-now, edit and × appear at the same time", () => {
+  // The asked rule, twice over: the pill, send-now, edit and × "should appear at the same
+  // time", with "a proper and smooth appearance animation". So the whole row - the pill capsule
+  // and all three round plates - fades, rises and settles as ONE object in one beat: one
+  // animation on the row, no per-button delays (a stagger read as the buttons trailing the pill
+  // and is what the reader rejected the first time).
+  const appear = cssRule(css, ".composer-prepare-row.is-open .send-later-pending-row");
+  assert.match(appear, /animation: send-later-row-in /, "the row carries one appearance animation");
+  assert.match(appear, /backwards/, "the row is held at its from state for the animation's first frame");
+  assert.ok(!css.includes("send-later-action-in"), "the per-button stagger is gone: the controls do not arrive one by one");
+  assert.ok(!/\.send-later-pending-row[^\n]*\{[^}]*animation-delay/.test(css),
+    "no button trails the pill: the pill and the three actions share one beat");
+  const keyframes = cssRule(css, "@keyframes send-later-row-in");
+  assert.match(keyframes, /opacity: 0/, "the row fades in");
+  assert.match(keyframes, /transform: translateY\([^)]+\) scale\(/, "the row rises and settles into its measure");
+  assert.ok(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.composer-prepare-row\.is-open \.send-later-pending-row \{\s*animation: none;/.test(css),
+    "the reduced-motion reader gets the row at rest, no flight");
 });
 
 function cssRule(haystack, selector) {
