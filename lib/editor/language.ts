@@ -9,11 +9,8 @@ import { getFileExt } from "../file-types.ts";
  * Two kinds of value sit here, and the split matters for colouring (see
  * `lib/editor/app-grammars.ts`): an id Monaco tokenizes itself, and an id the
  * app tokenizes — `json`, `diff`, `makefile`, `erlang`, `groovy`, `vim`. An id
- * in neither set is drawn in the editor's default ink while the `Source` panel
- * of the same file is coloured, because the read route highlights more
- * extensions than this map names (`zig`, `nix`, `haskell`, `ocaml`, `latex`,
- * `m`). Every id here is one of the two sets: the test that reads this file
- * fails when an id joins neither.
+ * in neither set uses the editor's default ink. Every id here is one of the
+ * two sets: the test that reads this file fails when an id joins neither.
  */
 const EXTENSION_LANGUAGES: Record<string, string> = {
   ts: "typescript",
