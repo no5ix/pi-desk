@@ -185,14 +185,6 @@ async function withGateway(env, run) {
     never,
     status,
     output,
-    shutdown: async () => {
-      const request = client(ready.gatewayPort);
-      request.send("POST /__gateway/shutdown HTTP/1.1\r\nHost: 127.0.0.1:" + String(ready.gatewayPort)
-        + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-      const deadline = Date.now() + 5_000;
-      while (Date.now() < deadline && !request.text().includes('"stopping":true')) await sleep(25);
-      return request.text();
-    },
     client: () => client(ready.gatewayPort),
     request: async (path = "/") => {
       const tab = client(ready.gatewayPort);
