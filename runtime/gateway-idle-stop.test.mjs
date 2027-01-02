@@ -322,7 +322,7 @@ test("a run in progress defers the stop instead of cutting the page's streams", 
 test("gateway shutdown rejects a loopback request without the shutdown credential", async () => {
   await withGateway({ PI_WEB_GATEWAY_IDLE_TIMEOUT_MS: "60000", PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS: "60000" }, async (gw) => {
     const probe = client(gw.port);
-    probe.send("POST /__gateway/shutdown HTTP/1.1\\r\\nHost: 127.0.0.1:" + String(gw.port) + "\\r\\nConnection: close\\r\\n\\r\\n");
+    probe.send("POST /__gateway/shutdown HTTP/1.1\r\nHost: 127.0.0.1:" + String(gw.port) + "\r\nConnection: close\r\n\r\n");
     const deadline = Date.now() + 2_000;
     while (Date.now() < deadline && !probe.text().includes("403")) await sleep(20);
     assert.match(probe.text(), /403 Forbidden/);
@@ -352,7 +352,7 @@ test("a local shutdown request closes the gateway and its owned Next.js without 
 
     const result = await stopOwnedHostGateway({
       cwd: gw.dir,
-      env: { ...process.env, PI_WEB_GATEWAY_PORT: String(gw.port) },
+      env: { ...process.env, PI_WEB_GATEWAY_PORT: String(gw.port), PI_WEB_GATEWAY_SHUTDOWN_TOKEN: "test-gateway-shutdown-token" },
     });
     assert.equal(result.stopped, true, "the launcher helper receives the shutdown acknowledgement and waits for the gateway to exit");
 
