@@ -110,7 +110,8 @@ test("trackpad wheel gestures use momentum-aware gesture recognition instead of 
   assert.match(source, /wheelGestures\.observe\(dialog\)/);
   assert.match(source, /wheelGestures\.on\("wheel", onWheelGesture\)/);
   assert.match(source, /state\.isStart \|\| state\.isMomentumCancel/);
-  assert.match(source, /state\.isStart \|\| state\.isMomentumCancel \|\| state\.isMomentum \|\| state\.isEnding/);
+  assert.match(source, /!state\.isMomentumCancel/, "a momentum-cancel boundary must not count as a swipe");
+  assert.match(source, /const WHEEL_STEP_PX = 24/, "short trackpad flicks should respond without accumulating excessive travel");
   assert.match(source, /state\.isStart/);
   assert.match(source, /state\.isEnding/);
   assert.match(source, /pendingWheelDirectionsRef\.current\.push\(direction\)/);
