@@ -17,7 +17,13 @@ import { timingSafeEqual } from "node:crypto";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, type Socket } from "node:net";
 import { guardSocket } from "./socket-guard.ts";
-import { evaluateServerIdlePolicy } from "./server-idle-policy.mjs";
+import {
+  DEFAULT_SERVER_ACTIVITY_TIMEOUT_MS,
+  DEFAULT_SERVER_IDLE_TIMEOUT_MS,
+  SERVER_RUN_DEFERRAL_MAX_MS,
+  SERVER_RUN_DEFERRAL_MS,
+  evaluateServerIdlePolicy,
+} from "./server-idle-policy.mjs";
 import { join, resolve } from "node:path";
 
 import { isLocalRequest, isRemoteAccessRequestAuthorized, readRemoteAccessConfig } from "../lib/remote-access.ts";
@@ -25,7 +31,7 @@ import { DEFAULT_SERVE_PORT, ensureTailscaleServe, tailscaleServeDisabled } from
 
 const GATEWAY_PORT = DEFAULT_SERVE_PORT;
 const DEFAULT_NEXT_PORT = 30142;
-const DEFAULT_IDLE_TIMEOUT_MS = 3 * 60_000;
+const DEFAULT_IDLE_TIMEOUT_MS = DEFAULT_SERVER_IDLE_TIMEOUT_MS;
 /**
  * The ceiling on how long a gateway-owned Next.js stays up when the page behind the proxy is open
  * and silent. `DEFAULT_IDLE_TIMEOUT_MS` only elapses while **no request is in flight**, and the app
@@ -36,13 +42,12 @@ const DEFAULT_IDLE_TIMEOUT_MS = 3 * 60_000;
  * This second clock is keyed on **requests** - a page that is used starts and completes them; a page
  * that is only open does not - so the on-demand server really does go back to sleep.
  */
-const DEFAULT_ACTIVITY_TIMEOUT_MS = 30 * 60_000;
+const DEFAULT_ACTIVITY_TIMEOUT_MS = DEFAULT_SERVER_ACTIVITY_TIMEOUT_MS;
 /** The beat the idle rule re-evaluates on, so no single request's accounting can wedge Next awake. */
 const IDLE_TICK_MS = 5_000;
-/** How often the idle rule waits out a run in progress before it stops the server anyway. */
-const RUN_DEFERRAL_MS = 60_000;
-/** The most the idle rule ever waits for a run: a session that never settles must not mean forever. */
-const RUN_DEFERRAL_MAX_MS = 30 * 60_000;
+/** Run-deferral bounds shared with the LAN supervisor policy. */
+const RUN_DEFERRAL_MS = SERVER_RUN_DEFERRAL_MS;
+const RUN_DEFERRAL_MAX_MS = SERVER_RUN_DEFERRAL_MAX_MS;
 const START_TIMEOUT_MS = 45_000;
 
 export interface RemoteGatewayOptions {
