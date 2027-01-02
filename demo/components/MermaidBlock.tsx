@@ -18,7 +18,7 @@ interface MermaidBlockProps {
    * wide one shrinks until its text is unreadable.
    */
   fit?: boolean;
-  /** An artifact action shown beside the preview/source toggle. */
+  /** An optional action shown beside the code block controls. */
   headerAction?: ReactNode;
 }
 
@@ -59,13 +59,12 @@ type RenderState =
 export function MermaidBlock({ code, isStreaming, defaultPreview = false, fit = false, headerAction }: MermaidBlockProps) {
   const { isDark } = useTheme();
   const { t } = useI18n();
-  const [showPreview, setShowPreview] = useState(defaultPreview);
   const [renderState, setRenderState] = useState<RenderState | null>(null);
   const [zoomOpen, setZoomOpen] = useState(false);
   const previewRef = useRef<HTMLButtonElement>(null);
   const [previewZoom, setPreviewZoom] = useState(1);
   const currentKey = `${isDark ? "dark" : "light"}\n${code}`;
-  const previewVisible = showPreview && !isStreaming;
+  const previewVisible = defaultPreview && !isStreaming;
 
   const updatePreviewZoom = useCallback((delta: number) => {
     setPreviewZoom((zoom) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom + delta)));
@@ -129,20 +128,8 @@ export function MermaidBlock({ code, isStreaming, defaultPreview = false, fit = 
     };
   }, [code, currentKey, isDark, previewVisible]);
 
-  const previewButton = useMemo(() => (
-    <button
-      type="button"
-      onClick={() => setShowPreview((v) => !v)}
-      disabled={isStreaming}
-      title={isStreaming ? t("i18n.previewAfterStreaming") : (previewVisible ? t("i18n.showMermaidSource") : t("i18n.previewMermaid"))}
-      className={["markdown-code-action", previewVisible ? "is-active" : ""].filter(Boolean).join(" ")}
-    >
-      {previewVisible ? t("i18n.source") : t("i18n.preview")}
-    </button>
-  ), [isStreaming, previewVisible, t]);
-
   if (!previewVisible) {
-    return <CodeBlock code={code} lang="mermaid" headerAction={previewButton} isStreaming={isStreaming} />;
+    return <CodeBlock code={code} lang="mermaid" isStreaming={isStreaming} />;
   }
 
   const body = renderState?.key === currentKey && renderState.status === "error" ? (
@@ -341,7 +328,7 @@ delete codeBlockDarkTheme['pre[class*="language-"]'].background;
 
 /**
  * Syntax-highlighted code block with copy button.
- * Used as the "source" view for mermaid blocks and for all non-mermaid code fences.
+ * Used for streaming Mermaid code and for non-Mermaid code fences.
  * Memoized because Prism tokenization is expensive; for plain fences (no
  * headerAction) props are stable across parent re-renders. While the owning
  * message is still streaming, the block renders as plain monospace text —
