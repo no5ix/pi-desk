@@ -1220,27 +1220,26 @@ test("Send Later publishes the waiting task without waiting for configured tools
   assert.match(sendLaterSource, /acknowledgeUnattendedWrites: true/);
 });
 
-test("Send Later takes the ordinary send's beats: fold, optimistic dock row, entrance-gated create", () => {
+test("Send Later opens a new session before moving its prompt into the dock", () => {
   const sendLaterSource = source.slice(
     source.indexOf("  const handleSendLater = useCallback"),
     source.indexOf("  const handleSendNowTask = useCallback"),
   );
-  const optimisticIndex = sendLaterSource.indexOf("setSendLaterOptimistic({");
-  const gateIndex = sendLaterSource.indexOf("await Promise.all([entranceDone, targetSessionPromise]);");
+  const reserveIndex = sendLaterSource.indexOf("targetSessionId = await targetSessionPromise;");
   const promoteIndex = sendLaterSource.indexOf("promoteNewSession(targetSessionId, 0, message);");
+  const entranceIndex = sendLaterSource.indexOf("armPromptEntrance(optimisticKey)");
+  const optimisticIndex = sendLaterSource.indexOf("setSendLaterOptimistic({");
   const createIndex = sendLaterSource.indexOf("const createdTask = await createSendLaterTask");
   const retireIndex = sendLaterSource.indexOf("setSendLaterOptimistic(null);\n      void refreshScheduledTasks()");
 
-  assert.ok(optimisticIndex >= 0, "the dock row is armed for the prompt the moment the press is taken");
-  assert.ok(optimisticIndex < gateIndex && gateIndex < promoteIndex && promoteIndex < createIndex,
-    "the new session is promoted as soon as its reservation and prompt entrance complete, before task creation");
+  assert.ok(reserveIndex >= 0 && reserveIndex < promoteIndex && promoteIndex < entranceIndex
+    && entranceIndex < optimisticIndex && optimisticIndex < createIndex,
+  "reserve and promote the new session first, then animate the Send Later prompt into its dock row, then create the task");
   assert.match(sendLaterSource, /const targetSessionPromise = targetSessionId[\s\S]*?: ensureNewSession\(\);/,
-    "a provisional page's conversation is reserved in the same beat the row enters: every scheduled message from this page targets one durable session, so a mid-schedule navigation cannot make the promoted page re-send the prompt for real");
+    "a provisional page reserves one durable conversation for all scheduled prompts from that page");
   assert.match(sendLaterSource, /sessionId: targetSessionId,/,
-    "the create names the reserved conversation: the task belongs to this page, not to whichever conversation the moment opens");
+    "the task names the conversation reserved for this page");
   assert.ok(retireIndex > createIndex, "the real card replaces the optimistic row in place");
-  assert.match(sendLaterSource, /armPromptEntrance\(optimisticKey\)/,
-    "the prompt animates from the composer into the dock row");
   assert.match(sendLaterSource, /source === "edit" \? Promise\.resolve\(\) : armPromptEntrance/,
     "a schedule from the prompt's own row skips the flight, as a normal edit send does");
   assert.match(sendLaterSource, /} catch \(error\) \{[\s\S]*?setSendLaterOptimistic\(null\);\s*clearPromptEntrance\(\);/,
