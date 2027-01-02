@@ -532,8 +532,17 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
       // as passing the app's local-request checks, so a LAN client cannot spoof Host: localhost.
       const peer = request.socket.remoteAddress ?? "";
       const loopbackPeer = peer === "127.0.0.1" || peer === "::1" || peer.startsWith("::ffff:127.");
-      if (!loopbackPeer || !isLocalRequest(toWebRequest(request))) {
-        sendError(response, 403, "Gateway shutdown is available only from this machine");
+      const expectedToken = process.env.PI_WEB_GATEWAY_SHUTDOWN_TOKEN;
+      const suppliedToken = request.headers["x-pi-gateway-shutdown-token"];
+      if (
+        !loopbackPeer
+        || !isLocalRequest(toWebRequest(request))
+        || !expectedToken
+        || typeof suppliedToken !== "string"
+        || suppliedToken.length !== expectedToken.length
+        || !Buffer.from(suppliedToken).equals(Buffer.from(expectedToken))
+      ) {
+        sendError(response, 403, "Gateway shutdown requires an authenticated local request");
         return;
       }
       shutdownRequested = true;
