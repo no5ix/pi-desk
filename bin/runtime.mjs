@@ -651,7 +651,14 @@ export async function stopOwnedHostGateway({ cwd, env = process.env }) {
 
   if (status.cwd !== resolve(cwd)) {
     const pid = legacyGatewayPid(port, cwd);
-    if (!pid) return { stopped: false, foreign: true, port };
+    if (!pid) {
+      return {
+        stopped: false,
+        foreign: true,
+        ...(typeof status.cwd === "string" ? {} : { unidentified: true }),
+        port,
+      };
+    }
     try {
       process.kill(pid, "SIGTERM");
     } catch (error) {
