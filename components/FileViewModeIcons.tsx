@@ -36,8 +36,6 @@ export const PREVIEW_PUPIL = { cx: 12, cy: 12, r: 3 } as const;
  * *centres its svg box* (`.file-viewer-mode-switch > .file-viewer-mode-button > svg`),
  *  so an off-centre drawing inside the box is a mark off-centre in the button. */
 export const DIFF_ROWS = ["M8 6h8", "M8 14h8", "M12 10v8"];
-/** Artifact source text, separate from the file viewer modes. */
-export const ARTIFACT_SOURCE_CHEVRONS = ["m16 18 6-6-6", "m8 6-6 6 6 6"];
 /** The pencil. */
 export const EDIT_PENCIL = ["M12 20h9", "M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"];
 /** The disk: write the buffer to the file. */
@@ -48,7 +46,7 @@ export const SAVE_DISK = [
 ];
 
 export type FileViewModeGlyph = "preview" | "diff" | "edit";
-type GlyphMode = FileViewModeGlyph | "artifact-source";
+type GlyphMode = FileViewModeGlyph;
 
 interface GlyphProps {
   /** Pixel box. The header's mode button and its other controls share 14px; a caller
@@ -80,7 +78,6 @@ function Glyph({ size = 14, strokeWidth = 1.75, className, style, mode }: GlyphP
           <circle cx={PREVIEW_PUPIL.cx} cy={PREVIEW_PUPIL.cy} r={PREVIEW_PUPIL.r} />
         </>
       )}
-      {mode === "artifact-source" && ARTIFACT_SOURCE_CHEVRONS.map((d) => <path key={d} d={d} />)}
       {mode === "diff" && DIFF_ROWS.map((d) => <path key={d} d={d} />)}
       {mode === "edit" && EDIT_PENCIL.map((d) => <path key={d} d={d} />)}
     </svg>
@@ -90,11 +87,6 @@ function Glyph({ size = 14, strokeWidth = 1.75, className, style, mode }: GlyphP
 /** The glyph of one display mode, for the tab that picks it. */
 export function FileViewModeIcon({ mode, ...props }: GlyphProps & { mode: FileViewModeGlyph }) {
   return <Glyph mode={mode} {...props} />;
-}
-
-/** The source-text glyph belongs to ArtifactView, not the file viewer mode model. */
-export function ArtifactSourceIcon(props: GlyphProps) {
-  return <Glyph mode="artifact-source" {...props} />;
 }
 
 /** The disk, for the file header's Save chip. */
