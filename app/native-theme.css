@@ -29651,25 +29651,29 @@ html.dark .res-arch-total--app { background: var(--res-arch-total-bg); }
 .image-preview-track[data-direction="-1"] {
   transform: translate3d(0, 0, 0);
 }
-.image-preview-track > img {
-  display: block;
+.image-preview-track > .image-preview-slide {
+  display: flex;
   flex: 0 0 33.333333%;
+  align-items: center;
+  justify-content: center;
   width: 33.333333%;
-  max-width: 33.333333%;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+.image-preview-slide > img {
+  display: block;
+  width: auto;
+  max-width: 100%;
   max-height: 100%;
   object-fit: contain;
   user-select: none;
   -webkit-user-drag: none;
 }
-.image-preview-track > .image-preview-image,
-.image-preview-track > .image-preview-neighbor {
-  align-self: center;
-  justify-self: center;
-}
-.image-preview-track > .image-preview-image {
+.image-preview-slide > .image-preview-image {
   cursor: zoom-out;
 }
-.image-preview-track > .image-preview-neighbor {
+.image-preview-slide > .image-preview-neighbor {
   pointer-events: none;
   visibility: visible;
   border-radius: 8px;

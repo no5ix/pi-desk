@@ -306,20 +306,26 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
                 }
               }}
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img className="image-preview-neighbor" src={previous.src} alt="" aria-hidden="true" draggable={false}/>
-              {/* Keep the current image as the named, clickable center slide. */}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                className="image-preview-image"
-                data-image-preview-current
-                src={current.src}
-                alt={current.alt}
-                onClick={onImageClick}
-                draggable={false}
-              />
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img className="image-preview-neighbor" src={next.src} alt="" aria-hidden="true" draggable={false}/>
+              <div className="image-preview-slide">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img className="image-preview-neighbor" src={previous.src} alt="" aria-hidden="true" draggable={false}/>
+              </div>
+              {/* Keep the current image as the named, clickable centre slide. */}
+              <div className="image-preview-slide">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  className="image-preview-image"
+                  data-image-preview-current
+                  src={current.src}
+                  alt={current.alt}
+                  onClick={onImageClick}
+                  draggable={false}
+                />
+              </div>
+              <div className="image-preview-slide">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img className="image-preview-neighbor" src={next.src} alt="" aria-hidden="true" draggable={false}/>
+              </div>
             </div>
           </div>
           {counter && (
