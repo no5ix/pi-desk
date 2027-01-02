@@ -4498,34 +4498,31 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // provisional New Session page. Reserve its real session identity now (without starting
     // an AgentSession or sending a prompt), so every later scheduled message from this page
     // targets the same durable session instead of independently creating new conversations.
-    // Start reservation alongside the waiting-row entrance so the visual transition does not
-    // add the session request's latency.
     const optimisticKey = `send-later-${crypto.randomUUID()}`;
-    const entranceDone = source === "edit" ? Promise.resolve() : armPromptEntrance(optimisticKey);
-    setSendLaterOptimistic({ key: optimisticKey, prompt: trimmed, images: images ?? [], atMs });
     let targetSessionId: string | null = session?.id ?? sessionIdRef.current ?? null;
 
     try {
       const targetSessionPromise = targetSessionId
         ? Promise.resolve(targetSessionId)
         : ensureNewSession();
-      // Attach rejection handling to both concurrent operations immediately. The reservation
-      // can fail before the visual entrance settles; awaiting it only afterwards leaves a
-      // short-lived unhandled rejection in the browser.
-      const [, reservedSessionId] = await Promise.all([entranceDone, targetSessionPromise]);
-      targetSessionId = reservedSessionId;
+      // Open the real conversation before beginning the prompt's entrance. On a provisional
+      // New Session page this runs the same promotion transition as ordinary Send first, so
+      // the project and branch pickers disappear before the Send Later row moves into chat.
+      targetSessionId = await targetSessionPromise;
       if (!targetSessionId) {
         throw new Error("Unable to establish a conversation for this scheduled message");
       }
-      // Match ordinary Send: once the reserved session and prompt entrance are ready,
-      // promote the provisional page immediately. AppShell then removes the New Session
-      // project and branch pickers through its existing session-created transition, before
-      // the scheduled-task API call can delay the navigation.
       if (!session && isNew
         && sessionIdRef.current === targetSessionId
         && sessionPropIdRef.current === null) {
         promoteNewSession(targetSessionId, 0, message);
       }
+
+      // Only start the dock-row entrance after promotion. Existing sessions still take the
+      // same immediate entrance path; a New Session page first completes its session switch.
+      const entranceDone = source === "edit" ? Promise.resolve() : armPromptEntrance(optimisticKey);
+      setSendLaterOptimistic({ key: optimisticKey, prompt: trimmed, images: images ?? [], atMs });
+      await entranceDone;
       // A targeted Send Later run keeps the conversation's own tools; its task preset is
       // descriptive metadata, not the tool allow-list used by the run. Do not put the user's
       // Send Later gesture behind get_tools: a just-created session may still be binding
