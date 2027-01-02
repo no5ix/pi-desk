@@ -88,7 +88,7 @@ export function ArtifactView({ identifier, title, versions, versionRequest, onFi
   // A page that is still being written is drawn as it grows when the active-content
   // safety hold permits it and the stream renderer can represent it faithfully.
   const streamKind = generating && version && (frameKind === "html" || frameKind === "svg") && canStreamPreview(frameKind, version.content) ? frameKind : null;
-  // Historical active content stays inert; there is no Source/Preview switch.
+  // Historical active content stays inert on history surfaces.
   const streaming = Boolean(streamKind) && !held;
   const showCode = held || (generating && !streaming) || !previewable;
   const framed = Boolean(frameKind && !showCode && !streaming);
