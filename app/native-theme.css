@@ -13020,8 +13020,7 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   border-radius: 0;
   /* The tab's ink is the same at rest and lit: a selected key used to lift to semibold, and
      here the strip's tab already says which one is the view — the plate alone carries it.
-     Bolding the label on top of that moved the label's width, so picking Source
-     or Edit shook every tab after it. Pinned at the resting weight in both states. */
+     Bolding an artifact tab label changes the measured width of its neighbour. Pinned at the resting weight in both states. */
   font-weight: var(--fw-regular);
 }
 
@@ -13101,16 +13100,9 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   }
 }
 
-/* The strip's tabs are **glyphs, not words** (2026-12, by request). Four labels — `Source`,
-   `Preview`, `Diff`, `Edit` — cost the header ~200px, and a narrow panel paid for them by
-   dropping the controls in front of the strip. One glyph says the same view in 30px, so the
-   row keeps its mention, its wrap and its outline.
-
-   The words are not gone, only unpainted: each tab carries its label in
-   `.file-viewer-mode-label` (the accessible name, and the text a tab is measured and matched
-   by) and repeats it as the tooltip, except on the diff tab, whose tooltip names what is
-   compared. The glyph is `aria-hidden`, so the tab is read as one word, never as a shape and
-   a word. */
+/* The file header uses one File Mode button with a glyph and caret. The artifact
+   strip keeps its two tab labels accessible and available as tooltips without
+   painting them into the row. */
 .file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button,
 .artifact-panel-toolbar .file-viewer-mode-switch > .file-viewer-mode-button {
   /* 30px is the glyph's box (14px) with the tab's 6px of plate on each side — the width a
