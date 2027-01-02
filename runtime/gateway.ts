@@ -739,9 +739,14 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
     if (idleTick) clearInterval(idleTick);
     idleTick = null;
     clearIdleTimer();
-    await stopNext();
-    for (const socket of sockets) socket.destroy();
-    await new Promise<void>((resolveResult) => server.close(() => resolveResult()));
+    try {
+      await stopNext();
+    } finally {
+      // Even if the owned Next launcher fails to stop cleanly, the gateway must release its
+      // listener and all client sockets. Its parent-death pipe remains the final child safeguard.
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolveResult) => server.close(() => resolveResult()));
+    }
   };
 
   await new Promise<void>((resolveResult, reject) => {
