@@ -235,4 +235,24 @@ test("the find-panel older-page request is abortable and releases only its own p
     "a stale request cannot clear a newer request's loading state or settle signal");
 });
 
+test("composer shrink only bypasses the hold while tail-follow owns the viewport", () => {
+  const composerEffect = source.slice(
+    source.indexOf("const apply = (next: number) => {"),
+    source.indexOf("const releaseDeferredShrink", source.indexOf("const apply = (next: number) => {")),
+  );
+  const releaseEffect = source.slice(
+    source.indexOf("const releaseDeferredShrink"),
+    source.indexOf("apply(composer.getBoundingClientRect().height)"),
+  );
+  assert.match(composerEffect, /allowTailShrink: tailFollowAttachedRef\.current && !promptAnchorActive && !scrollAnchorRef\.current/);
+  assert.match(releaseEffect, /allowTailShrink: tailFollowAttachedRef\.current && !promptAnchorActive && !scrollAnchorRef\.current/);
+});
 
+test("tail resize synchronization preserves an active message anchor", () => {
+  const observer = source.slice(
+    source.indexOf("Streaming output can resize the transcript"),
+    source.indexOf("// Two composers, and each owns its own draft."),
+  );
+  assert.match(observer, /if \(scrollAnchorRef\.current\) \{\s*applyScrollAnchor\(container\);\s*return;\s*\}/);
+  assert.match(observer, /syncScrollToTail\(\)/);
+});
