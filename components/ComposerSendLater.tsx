@@ -787,8 +787,10 @@ export function SendLaterPendingCard({
  * pill alone, so the buttons appeared only when the response landed, about a second after
  * the click and on a second flight; the reader's ask is that the message, the time and the
  * buttons show up at the same time, on one animation. The swap keeps that shape (the real
- * card suppresses its own entrance for the swap, ChatWindow's quiet ids), so the plates
- * merely brighten from disabled to live when the task arrives.
+ * card suppresses its own entrance for the swap, ChatWindow's quiet ids), and the plates
+ * wear their FINAL ink from the first beat (app/native-theme.css keeps the Creating card's
+ * disabled plates at full colour): the disable is behavioural only, so no shallow-to-deep
+ * colour change arrives with the response — the swap changes nothing you can see.
  */
 export function SendLaterCreatingCard({ prompt, images, atMs, locale }: {
   prompt: string;

@@ -15461,6 +15461,17 @@ html.native-desktop :is(
 @media (prefers-reduced-motion: reduce) {
   .send-later-pending-creating-dot { animation: none; }
 }
+/* The Creating row's three plates wear their FINAL ink from the first beat. They are
+ * disabled behaviourally - no press may reach a task that has no id yet - but the plain
+ * disabled fade to 0.5 painted them shallow at the click and deepened them about a second
+ * later when the create's answer enabled them: that shallow-to-deep colour change is the
+ * report. The disable rides the `disabled` attribute and the cursor, as the Scheduled
+ * page's in-flight rows do; the ink is the final one pic-for-pic, and the swap changes
+ * nothing you can see. */
+.send-later-pending-creating .composer-send-later-action:disabled {
+  opacity: 1;
+  cursor: default;
+}
 .send-later-pending-bubble {
   display: flex;
   flex-direction: column;

@@ -207,6 +207,12 @@ test("the Send click shows the pill, the time and the three actions in one beat;
     "a task that first joins on the swap beat is quiet for the life of this dock");
   assert.match(source, /suppressEntrance=\{sendLaterQuietIdsRef\.current\.has\(task\.id\)\}/,
     "the quiet mark reaches the card that replaces the Creating row");
+  // And no colour story: the Creating row's disabled plates keep the FINAL ink (the plain
+  // disabled fade to 0.5 made them shallow at the click and deep when the answer enabled
+  // them - the shallow-to-deep change a second later is the report).
+  const ink = cssRule(css, ".send-later-pending-creating .composer-send-later-action:disabled");
+  assert.match(ink, /opacity: 1/, "the plates appear at their final ink");
+  assert.match(ink, /cursor: default/, "the disable rides the attribute and the cursor, not the ink");
 });
 
 function cssRule(haystack, selector) {
