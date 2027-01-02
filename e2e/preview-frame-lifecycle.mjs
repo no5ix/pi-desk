@@ -90,8 +90,8 @@ const survey = (page) => page.evaluate(() => {
   });
   const first = inView[0];
   return {
-    // A fence shown as source is a code block, not a preview card, so this counts the
-    // fences that asked for a preview: every fence but the scripted one.
+    // A fence held as code is not a preview card, so this counts the fences that
+    // preview automatically: every fence but the scripted one.
     blocks: blocks.length,
     frames: frames.length,
     srcdocs: frames.map((frame) => frame.getAttribute("srcdoc") ?? ""),
@@ -155,14 +155,25 @@ try {
   assert.ok(drawnAtBottom < MERMAID_AT.length, `every diagram of the transcript is drawn again (${drawnAtBottom}/${MERMAID_AT.length})`);
   assert.equal(await diagram(page, MERMAID_AT[MERMAID_AT.length - 1]).count(), 1, "the newest diagram is drawn, labels and all");
 
-  // The scripted fence: source, beside a plain fence that is a frame in the same place.
-  const scriptedFrame = await frameOf(page, SCRIPTED_FENCE).count();
-  assert.equal(scriptedFrame, 0, `page ${SCRIPTED_FENCE} runs code, so its preview stays the reader's choice`);
-  const scriptedSource = page.locator(".markdown-code-block").filter({ hasText: `preview ${SCRIPTED_FENCE}` }).first();
-  await scriptedSource.scrollIntoViewIfNeeded();
+  // The scripted fence stays inert even in the viewport. Its one-way Preview action
+  // is the reader's explicit permission to run it; there is no switch back to code mode.
+  assert.equal(await frameOf(page, SCRIPTED_FENCE).count(), 0, `page ${SCRIPTED_FENCE} runs code, so its preview stays the reader's choice`);
+  const scriptedCode = page.locator(".markdown-code-block").filter({ hasText: `preview ${SCRIPTED_FENCE}` }).first();
+  await scriptedCode.scrollIntoViewIfNeeded();
   await page.waitForTimeout(2500);
-  assert.ok(await scriptedSource.isVisible(), `the scripted fence's source is on screen`);
-  assert.equal(await frameOf(page, SCRIPTED_FENCE).count(), 0, "in the band, the scripted page is still source: the script is the rule, not the position");
+  assert.ok(await scriptedCode.isVisible(), "the scripted fence's code is visible");
+  assert.equal(await frameOf(page, SCRIPTED_FENCE).count(), 0, "the scripted page remains inert in the viewport");
+  const previewAction = scriptedCode.locator("button.markdown-code-action", { hasText: /^Preview$/ });
+  assert.equal(await previewAction.count(), 1, "the held page offers one Preview action");
+  await previewAction.click();
+  await frameOf(page, SCRIPTED_FENCE).waitFor({ state: "attached", timeout: 10000 });
+  const scriptedPage = await frameOf(page, SCRIPTED_FENCE).first();
+  await scriptedPage.waitForFunction(() => document.body.dataset.ran === "1", null, { timeout: 10000 });
+  const scriptedCard = page.locator(".html-preview-block").filter({
+    has: page.locator(`iframe.html-preview-frame[srcdoc*="preview ${SCRIPTED_FENCE}"]`),
+  }).first();
+  assert.equal(await scriptedCard.locator("button.markdown-code-action", { hasText: /^Source$/ }).count(), 0,
+    "an enabled preview has no Source toggle");
   await frameOf(page, SCRIPTED_FENCE + 1).first().scrollIntoViewIfNeeded();
   await page.waitForTimeout(2500);
   assert.equal(await frameOf(page, SCRIPTED_FENCE + 1).count(), 1, `the plain fence beside it is a frame in the same position (${SCRIPTED_FENCE + 1})`);
@@ -193,7 +204,8 @@ try {
   await page.waitForTimeout(4000);
   assert.equal(await diagram(page, MERMAID_AT[3]).count(), 1, `the diagram at fence ${MERMAID_AT[3]} did not draw when the reader reached it`);
 
-  // Scroll back: the page comes back, and the toggle still works on a live card.
+  // Scroll back: the newest previews are mounted again, while the scripted page
+  // remains a normal preview after the reader explicitly enabled it.
   await page.evaluate(() => {
     const scroller = document.querySelector(".chat-scroll-container");
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
@@ -202,29 +214,12 @@ try {
   const backAtBottom = await survey(page);
   assert.ok(backAtBottom.frames >= 1, "the previews at the newest end are frames again");
   assert.equal(await frameOf(page, FENCES).count(), 1, `the newest preview came back empty (fence ${FENCES})`);
-
-  // The reader's toggle, on a card in front of them. The card is named by the page
-  // inside it: after Source it is no longer "the first card with a frame", and the
-  // global count is measured as an inequality, because mounting a page makes its box the
-  // height the page reports — the column grows, and the band's membership moves with it.
-  // What must be exact is the frame the press was made on.
-  const atToggle = await survey(page);
-  const fence = Number(/preview (\d+)/.exec(atToggle.srcdocs[0])?.[1]);
-  assert.ok(fence, `the measured frame carries no page number: ${atToggle.srcdocs[0].slice(0, 60)}`);
-  assert.equal(await frameOf(page, fence).count(), 1, `fence ${fence} has no frame to press on`);
-  const namedCard = page.locator(`.html-preview-block`).filter({ has: page.locator(`iframe.html-preview-frame[srcdoc*="preview ${fence}"]`) }).first();
-  await namedCard.locator("button.markdown-code-action", { hasText: "Source" }).first().click();
-  await page.waitForTimeout(700);
-  const asSource = await survey(page);
-  assert.equal(await frameOf(page, fence).count(), 0, "Source left the frame it was pressed on running");
-  assert.ok(asSource.frames < asSource.blocks, `Source opened the transcript's frames all at once (${asSource.frames}/${asSource.blocks})`);
-  const sourceView = page.locator(".markdown-code-block").filter({ hasText: `preview ${fence}` }).first();
-  await sourceView.locator("button.markdown-code-action", { hasText: "Preview" }).first().click();
-  await page.waitForTimeout(1500);
-  assert.equal(await frameOf(page, fence).count(), 1, "Preview did not reopen the page in the same card");
-  const asPreview = await survey(page);
-  assert.ok(asPreview.frames < asPreview.blocks, `Preview opened the transcript's frames all at once (${asPreview.frames}/${asPreview.blocks})`);
-  console.log(`preview frames — in band ${atBottom.frames}/${atBottom.blocks}, after the walk ${atTop.frames}, back at the newest ${backAtBottom.frames}, Source/Preview ${asSource.frames}→${asPreview.frames}; diagrams — in band ${drawnAtBottom}/${MERMAID_AT.length}, after the walk ${drawnAtTop}`);
+  const enabledScriptCard = page.locator(".html-preview-block").filter({
+    has: page.locator(`iframe.html-preview-frame[srcdoc*="preview ${SCRIPTED_FENCE}"]`),
+  }).first();
+  assert.equal(await enabledScriptCard.locator("button.markdown-code-action", { hasText: /^Source$/ }).count(), 0,
+    "the enabled historical page has no Source toggle");
+  console.log(`preview frames — in band ${atBottom.frames}/${atBottom.blocks}, after the walk ${atTop.frames}, back at the newest ${backAtBottom.frames}; explicit scripted Preview — ${SCRIPTED_FENCE}; diagrams — in band ${drawnAtBottom}/${MERMAID_AT.length}, after the walk ${drawnAtTop}`);
 } catch (error) {
   exitCode = 1;
   console.error(error);
