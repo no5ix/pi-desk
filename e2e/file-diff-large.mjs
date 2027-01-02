@@ -202,8 +202,8 @@ check(
 );
 check(
   "the removed read-only renderer is not mounted in the Diff tab",
-  report?.sourceRows === 0,
-  `${report?.sourceRows} legacy read-only renderer nodes on screen — the Diff tab mounted an obsolete renderer`,
+  report?.legacyRendererNodes === 0,
+  `${report?.legacyRendererNodes} legacy read-only renderer nodes on screen — the Diff tab mounted an obsolete renderer`,
 );
 check(
   "no refusal and no empty state on a file the repository says is modified",
