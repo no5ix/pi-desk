@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef, useCallback, useMemo, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useState, useRef, useCallback, useMemo, type MouseEvent,  } from "react";
 import ReactMarkdown from "react-markdown";
 import {
   DOCX_PREVIEW_MAX_BYTES,
@@ -1140,9 +1140,9 @@ function TextFileViewer({
   const htmlPreviewUrl = getFileApiUrl(filePath, "serve", sourceSessionId, { v: htmlPreviewRevision });
   const hasPreview = !data?.truncated && (isHtml || isMarkdown);
   // Only the first chunk of a large file is loaded, so preview is unavailable
-  // until the rest arrives; a preview default falls back to source instead of
+  // until the rest arrives; a preview default falls back to the non-interactive fallback instead of
   // rendering a partial document. The mode returns to preview once the whole
-  // file is loaded, and the switch keeps showing source as active meanwhile.
+  // file is loaded, and the switch keeps showing the fallback meanwhile.
   const effectiveDisplayMode = isDeletedDiff
     ? "diff"
     : displayMode === "preview" && !hasPreview
