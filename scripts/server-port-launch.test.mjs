@@ -251,6 +251,11 @@ test("LAN mode defaults beyond both gateway ports", async (t) => {
   const dir = await makeCheckout();
   t.after(() => rm(dir, { recursive: true, force: true }));
   const env = { ...process.env, PI_WEB_ALLOW_UNAUTHENTICATED: "1" };
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase().startsWith("npm_config_")) delete env[key];
+  }
+  delete env.PI_WEB_PORT;
+  delete env.PORT;
   const result = spawnSync(process.execPath, ["scripts/lan-server.mjs", "dev", "--no-runtime"], {
     cwd: dir, encoding: "utf8", timeout: 30_000, env,
   });
