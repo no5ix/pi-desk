@@ -3088,6 +3088,14 @@ function TextFileViewer({
    * when the tab already carries that line. A large file is read in chunks, so a
    * line past the loaded text asks for the rest once and lands when it arrives.
    */
+  // A preview has no source-line rows. When a search result asks for a line,
+  // move editable files to Monaco, which owns the line reveal and caret placement.
+  useEffect(() => {
+    if (!revealLine || revealLine < 1 || loading || data === null) return;
+    if (effectiveDisplayMode !== "preview" || !canEdit) return;
+    updateDisplayMode("edit");
+  }, [revealLine, revealToken, loading, data, effectiveDisplayMode, canEdit, updateDisplayMode]);
+
   useEffect(() => {
     if (!scrollRestorePendingRef.current || loading) return;
     if (error && !isDeletedDiff) return;
