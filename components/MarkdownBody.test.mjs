@@ -255,8 +255,7 @@ test("keeps Mermaid code visible while the response is streaming", () => {
   const html = renderMarkdown("```mermaid\ngraph TD\n  A --> B\n```", { isStreaming: true });
 
   assert.doesNotMatch(html, /mermaid-block-loading/);
-  assert.match(html, />Preview</);
-  assert.doesNotMatch(html, />Source</);
+  assert.doesNotMatch(html, />Source|>Preview</);
   assert.match(html, /A --&gt; B/);
 });
 
@@ -317,12 +316,14 @@ test("offers a one-way Preview action for self-contained React fences", () => {
 
   const snippet = renderMarkdown("```jsx\nconst el = <h1>Hi</h1>;\n```");
   assert.doesNotMatch(snippet, /Run React component/);
+  assert.doesNotMatch(snippet, />Preview</);
 });
 
 test("keeps scripted pages inert in history until explicitly previewed", () => {
   const html = renderMarkdown("```html\n<!DOCTYPE html>\n<html><body><script>for(;;){}</script></body></html>\n```");
   assert.doesNotMatch(html, /<iframe/);
   assert.match(html, />Preview</);
+  assert.doesNotMatch(html, />Source</);
 });
 
 test("opens markdown images in the shared image preview", () => {
