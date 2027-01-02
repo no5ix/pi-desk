@@ -4516,6 +4516,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         && sessionIdRef.current === targetSessionId
         && sessionPropIdRef.current === null) {
         promoteNewSession(targetSessionId, 0, message);
+        // Let AppShell commit the selected-session transition before arming the entrance.
+        // Otherwise React can batch promotion and the optimistic row into one render, making
+        // the prompt appear to move before the New Session composer has left the page.
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       }
 
       // Only start the dock-row entrance after promotion. Existing sessions still take the
