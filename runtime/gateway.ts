@@ -13,6 +13,7 @@
  */
 
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { timingSafeEqual } from "node:crypto";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, type Socket } from "node:net";
 import { guardSocket } from "./socket-guard.ts";
@@ -540,7 +541,7 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
         || !expectedToken
         || typeof suppliedToken !== "string"
         || suppliedToken.length !== expectedToken.length
-        || !Buffer.from(suppliedToken).equals(Buffer.from(expectedToken))
+        || !timingSafeEqual(Buffer.from(suppliedToken), Buffer.from(expectedToken))
       ) {
         sendError(response, 403, "Gateway shutdown requires an authenticated local request");
         return;
