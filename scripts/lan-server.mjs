@@ -9,6 +9,7 @@ import {
   ensureRuntime,
   runtimeStatus,
   runtimeLaunchLine,
+  gatewayShutdownToken,
   stopOwnedHostGateway,
   trackDevServerChild,
   clearDevServerRecord,
@@ -58,6 +59,7 @@ const configuredPort = (value, fallback) => {
   return Number.isInteger(port) && port > 0 && port <= 65_535 ? port : fallback;
 };
 const publicStartPort = configuredPort(process.env.PI_WEB_GATEWAY_PORT, 30141);
+process.env.PI_WEB_GATEWAY_SHUTDOWN_TOKEN = gatewayShutdownToken(root, process.env);
 
 // Retire only this checkout's old loopback gateway before binding the public LAN listener.
 try {

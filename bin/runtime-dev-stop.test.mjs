@@ -53,6 +53,16 @@ function spawnWaiter(t, args, options = {}) {
   return child;
 }
 
+test("gateway shutdown credentials are stable per checkout even without a Pi runtime", (t) => {
+  const dir = stateDir(t);
+  const cwd = join(dir, "checkout");
+  const env = envFor(dir);
+  const first = gatewayShutdownToken(cwd, env);
+  const second = gatewayShutdownToken(cwd, env);
+  assert.match(first, /^[a-f0-9]{64}$/);
+  assert.equal(second, first);
+});
+
 test("the dev-server record round-trips and clears only for its own launcher", (t) => {
   const dir = stateDir(t);
   const env = envFor(dir);

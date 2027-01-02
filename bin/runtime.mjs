@@ -24,7 +24,7 @@
 // broken-pipe death sentence the moment its parent goes away.
 
 import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import http from "node:http";
 import net from "node:net";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -636,15 +636,41 @@ function legacyGatewayPid(port, cwd) {
  * Stop only this checkout's gateway, identified by its own status response or, for a legacy
  * gateway, by matching both its process command and working directory. Unrelated listeners remain.
  */
-function gatewayShutdownToken(cwd, env = process.env) {
+/**
+ * Stable per-checkout credential for the gateway's loopback-only shutdown endpoint.
+ *
+ * Older gateways derived this from the runtime endpoint token, which meant a LAN supervisor
+ * started with --no-runtime had no credential and could not be retired by the next launcher.
+ * Persist one 0600 token beside the runtime state instead. When upgrading an older checkout,
+ * seed the file from its existing runtime-derived token so an already-running gateway remains
+ * stoppable across the transition.
+ */
+export function gatewayShutdownToken(cwd, env = process.env) {
   if (typeof env.PI_WEB_GATEWAY_SHUTDOWN_TOKEN === "string" && env.PI_WEB_GATEWAY_SHUTDOWN_TOKEN) {
     return env.PI_WEB_GATEWAY_SHUTDOWN_TOKEN;
   }
+  const stateDir = runtimeStateDir(env);
+  const tokenPath = join(stateDir, `gateway-shutdown-${runtimeKeyFor(cwd)}.token`);
+  try {
+    const existing = readFileSync(tokenPath, "utf8").trim();
+    if (existing) return existing;
+  } catch {
+    // First start for this checkout: create the private state file below.
+  }
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const record = readEndpointRecord(cwd, env);
-  if (!record?.token) return null;
-  return createHash("sha256")
-    .update(String(record.token) + "\0" + resolve(cwd) + "\0pi-web-gateway-shutdown")
-    .digest("hex");
+  const token = record?.token
+    ? createHash("sha256").update(String(record.token) + "\0" + resolve(cwd) + "\0pi-web-gateway-shutdown").digest("hex")
+    : randomBytes(32).toString("hex");
+  try {
+    writeFileSync(tokenPath, token + "\n", { encoding: "utf8", flag: "wx", mode: 0o600 });
+    return token;
+  } catch (error) {
+    if (error?.code !== "EEXIST") throw error;
+    const raced = readFileSync(tokenPath, "utf8").trim();
+    if (!raced) throw new Error("the gateway shutdown credential file is empty: " + tokenPath);
+    return raced;
+  }
 }
 
 export async function stopOwnedHostGateway({ cwd, env = process.env }) {
