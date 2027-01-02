@@ -63,6 +63,8 @@ export interface RemoteGatewayOptions {
   authorize?: (request: IncomingMessage) => boolean;
   onNextChild?: (child: ChildProcess | null) => void;
   nextPort?: number;
+  /** Additional Next.js CLI flags, with port/host flags filtered by the caller. */
+  nextArgs?: string[];
 }
 
 /**
@@ -231,10 +233,11 @@ export function nextLauncherSpawn(options: {
   nextPort: number;
   launcher: string;
   env: NodeJS.ProcessEnv;
+  nextArgs?: string[];
 }): NextLauncherSpawn {
   return {
     file: process.execPath,
-    args: [options.launcher, "--port", String(options.nextPort)],
+    args: [options.launcher, ...(options.nextArgs ?? []), "--port", String(options.nextPort)],
     options: {
       cwd: options.cwd,
       env: {
@@ -437,7 +440,7 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
     }
     if (starting) return starting;
     starting = (async () => {
-      const plan = nextLauncherSpawn({ cwd: packageRoot, nextPort, launcher, env: process.env });
+      const plan = nextLauncherSpawn({ cwd: packageRoot, nextPort, launcher, env: process.env, nextArgs: options.nextArgs });
       const child = spawn(plan.file, plan.args, plan.options);
       nextChild = child;
       options.onNextChild?.(child);

@@ -16,6 +16,8 @@ test("LAN entry point uses the shared persistent gateway supervisor", () => {
   assert.match(source, /authorize: \(\) => true/);
   assert.match(source, /ensureRuntime\(\{ cwd: root, ensureGateway: false \}\)/);
   assert.match(source, /nextPort: Number\(nextPort\)/);
+  assert.match(source, /nextArgs,/);
+  assert.match(source, /stripHostArguments/);
   assert.match(source, /trackDevServerChild\(root, child/);
   assert.match(source, /runtimeStatus\(\{ cwd: root \}\)/);
   assert.match(source, /stopOwnedHostGateway\(\{ cwd: root \}\)/);

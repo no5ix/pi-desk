@@ -19,7 +19,7 @@ import { startRemoteGateway } from "../runtime/gateway.ts";
 
 const require = createRequire(import.meta.url);
 const { checkNetworkExposure } = require("../bin/network-exposure-warning.js");
-const { readPortArgument, resolveServerPort } = require("../bin/worktree-port.js");
+const { readPortArgument, stripPortArguments, resolveServerPort } = require("../bin/worktree-port.js");
 const { applyDevEnvDefaults, applyServerMemoryEnv } = require("../bin/server-flags.js");
 
 const HOSTNAME = "0.0.0.0";
@@ -41,6 +41,18 @@ function fail(message) {
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const scriptArgs = process.argv.slice(3);
 const requestedPort = readPortArgument(scriptArgs, process.env);
+const rawNextArgs = stripPortArguments(scriptArgs.filter((arg) => arg !== "--no-runtime"));
+function stripHostArguments(args) {
+  const result = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "-H" || arg === "--hostname" || arg === "--host") { index += 1; continue; }
+    if (arg.startsWith("--hostname=") || arg.startsWith("--host=")) continue;
+    result.push(arg);
+  }
+  return result;
+}
+const nextArgs = stripHostArguments(rawNextArgs);
 const configuredPort = (value, fallback) => {
   const port = Number(value);
   return Number.isInteger(port) && port > 0 && port <= 65_535 ? port : fallback;
@@ -135,6 +147,7 @@ try {
     port: Number(publicPort),
     host: HOSTNAME,
     nextPort: Number(nextPort),
+    nextArgs,
     // checkNetworkExposure refuses LAN binding without a password. Next's own middleware remains
     // the authority for end-user authentication; gateway control endpoints are loopback-only.
     authorize: () => true,
