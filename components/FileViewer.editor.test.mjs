@@ -20,7 +20,7 @@ const autoSave = fs.readFileSync("lib/editor/auto-save.ts", "utf8");
 const theme = fs.readFileSync("app/native-theme.css", "utf8");
 
 await test("Edit is a display mode, offered only for a text file that is not binary", () => {
-  assert.match(state, /export type FileViewerDisplayMode = "source" \| "preview" \| "diff" \| "edit"/);
+  assert.match(state, /export type FileViewerDisplayMode = "preview" \| "diff" \| "edit"/);
   assert.match(viewer, /DISPLAY_MODE_LABEL_KEYS[\s\S]*?edit: "i18n\.edit"/, "the mode switch names it");
   // The extension rule is for a file; a temp file has no path, so no extension
   // can qualify it — and refusing to edit an empty `Untitled-1` is the bug.
