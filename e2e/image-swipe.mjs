@@ -235,7 +235,7 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
     const flicked = await page.evaluate(read);
     assert.equal(flicked.label, "2 / 3", `one flick turns one page even with a late momentum tail (${flicked.label})`);
 
-    // A new flick is accepted promptly once the stream has been quiet for 250ms.
+    // A full-sized flick is accepted after a short pause, while small momentum events remain locked.
     await page.waitForTimeout(80);
     await page.mouse.wheel(120, 0);
     await page.waitForTimeout(560);
