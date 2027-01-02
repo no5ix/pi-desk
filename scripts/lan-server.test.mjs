@@ -12,6 +12,9 @@ test("the LAN scripts start Next through the launcher that marks the server as e
   assert.equal(pkg.scripts["start:lan"], "node scripts/lan-server.mjs start");
   assert.match(source, /PI_WEB_HOSTNAME: HOSTNAME/);
   assert.match(source, /HOSTNAME = "0\.0\.0\.0"/);
+  assert.match(source, /ensureRuntime\(\{ cwd: root, ensureGateway: false \}\)/);
+  assert.match(source, /portEnv\.PI_WEB_PORT = "30141"/);
+  assert.match(source, /stopOwnedHostGateway\(\{ cwd: root \}\)/);
 });
 
 test("dev:lan resolves the Tailscale MagicDNS hostname into allowedDevOrigins", () => {
