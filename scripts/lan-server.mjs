@@ -43,9 +43,9 @@ const configuredPort = (value, fallback) => {
   return Number.isInteger(port) && port > 0 && port <= 65_535 ? port : fallback;
 };
 // Tailscale Serve's stable HTTPS endpoint is configured to proxy to the gateway port
-// (30141 by default). After retiring this checkout's gateway, the direct LAN server must
-// take over that same port; moving it would strand the existing HTTPS mapping. The
-// gateway's on-demand Next port remains reserved for the gateway architecture.
+// (30141 by default). After retiring this checkout's gateway, the direct LAN server starts
+// allocation at that configured port so the existing HTTPS mapping keeps working. If another
+// process still owns it, the shared allocator advances to the next available port.
 const gatewayPort = configuredPort(process.env.PI_WEB_GATEWAY_PORT, 30141);
 // Keep the configured Tailscale Serve entry point as the automatic starting port. The
 // allocator itself detects occupied listeners and walks forward; explicit --port values
