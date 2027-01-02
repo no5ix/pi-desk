@@ -1,6 +1,6 @@
 "use client";
 
-// Fork-owned: the glyphs of a file's views — `Source / Preview / Diff / Edit`.
+// Fork-owned: the glyphs of a file's views — `Preview / Diff / Edit`.
 //
 // The file header used to show four word tabs, then four glyph tabs in a strip. It now shows
 // **one `File Mode` button** (`components/FileViewModeMenu.tsx`): the current view's mark here,
@@ -11,8 +11,7 @@
 // Source/Preview pair, render these paths, so one view never has two marks ten pixels apart.
 //
 // The marks:
-//  - `source` — the code chevrons (`</>`): the file's own text.
-//  - `preview` — the eye: the file rendered.
+////  - `preview` — the eye: the file rendered.
 //  - `diff` — a minus row above a plus row: the lines a change took out and put in.
 //  - `edit` — the pencil: the buffer is typed in.
 //
@@ -25,8 +24,6 @@
 
 import type { CSSProperties } from "react";
 
-/** The chevron pair (`</>`) — a file's source text. */
-export const SOURCE_CHEVRONS = ["m16 18 6-6-6-6", "m8 6-6 6 6 6"];
 /** The eye: the rendered document. */
 export const PREVIEW_EYE = "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z";
 export const PREVIEW_PUPIL = { cx: 12, cy: 12, r: 3 } as const;
@@ -48,7 +45,7 @@ export const SAVE_DISK = [
   "M7 3v5h8",
 ];
 
-export type FileViewModeGlyph = "source" | "preview" | "diff" | "edit";
+export type FileViewModeGlyph = "preview" | "diff" | "edit";
 
 interface GlyphProps {
   /** Pixel box. The header's strip and a header's other controls share 14px; a caller
@@ -74,7 +71,6 @@ function Glyph({ size = 14, strokeWidth = 1.75, className, style, mode }: GlyphP
       style={style}
       aria-hidden="true"
     >
-      {mode === "source" && SOURCE_CHEVRONS.map((d) => <path key={d} d={d} />)}
       {mode === "preview" && (
         <>
           <path d={PREVIEW_EYE} />
