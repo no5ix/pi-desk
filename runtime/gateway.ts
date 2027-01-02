@@ -17,6 +17,7 @@ import { timingSafeEqual } from "node:crypto";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, type Socket } from "node:net";
 import { guardSocket } from "./socket-guard.ts";
+import { evaluateServerIdlePolicy } from "./server-idle-policy.mjs";
 import { join, resolve } from "node:path";
 
 import { isLocalRequest, isRemoteAccessRequestAuthorized, readRemoteAccessConfig } from "../lib/remote-access.ts";
@@ -54,6 +55,9 @@ export interface RemoteGatewayOptions {
    */
   port?: number;
   host?: string;
+  authorize?: (request: IncomingMessage) => boolean;
+  onNextChild?: (child: ChildProcess | null) => void;
+  nextPort?: number;
 }
 
 /**
@@ -135,7 +139,7 @@ function answerClientGone(socket: { destroy: () => void }): void {
 }
 
 function idleTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
-  const value = Number(env.PI_WEB_GATEWAY_IDLE_TIMEOUT_MS);
+  const value = Number(env.PI_WEB_SERVER_IDLE_TIMEOUT_MS ?? env.PI_WEB_GATEWAY_IDLE_TIMEOUT_MS);
   return Number.isFinite(value) && value >= 0 && value <= 2_147_483_647
     ? Math.floor(value)
     : DEFAULT_IDLE_TIMEOUT_MS;
@@ -143,7 +147,7 @@ function idleTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
 
 /** `PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS`: the request-keyed ceiling on Next's uptime (`0` = never). */
 function activityTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
-  const value = Number(env.PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS);
+  const value = Number(env.PI_WEB_SERVER_ACTIVITY_TIMEOUT_MS ?? env.PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS);
   return Number.isFinite(value) && value >= 0 && value <= 2_147_483_647
     ? Math.floor(value)
     : DEFAULT_ACTIVITY_TIMEOUT_MS;
@@ -157,6 +161,11 @@ function toWebRequest(request: IncomingMessage): Request {
   }
   const host = request.headers.host ?? "127.0.0.1";
   return new Request("http://" + host + (request.url ?? "/"), { headers });
+}
+
+function isLoopbackPeer(request: IncomingMessage): boolean {
+  const peer = request.socket.remoteAddress ?? "";
+  return peer === "127.0.0.1" || peer === "::1" || peer.startsWith("::ffff:127.");
 }
 
 function authorized(request: IncomingMessage): boolean {
@@ -237,7 +246,7 @@ export function nextLauncherSpawn(options: {
 
 export async function startRemoteGateway(options: RemoteGatewayOptions): Promise<{ close: () => Promise<void>; port: number }> {
   const log = options.log ?? ((message: string) => console.log("[gateway] " + message));
-  const nextPort = Number(process.env.PI_WEB_GATEWAY_NEXT_PORT) || DEFAULT_NEXT_PORT;
+  const nextPort = options.nextPort ?? (Number(process.env.PI_WEB_GATEWAY_NEXT_PORT) || DEFAULT_NEXT_PORT);
   const listenPort = options.port ?? gatewayPort();
   const listenHost = options.host ?? "127.0.0.1";
   const timeoutMs = idleTimeoutMs();
@@ -321,6 +330,7 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
     const child = nextChild;
     if (!child || !nextOwned) return false;
     nextChild = null;
+    options.onNextChild?.(null);
     nextOwned = false;
     if (child.exitCode !== null || child.signalCode !== null) return false;
     const signalGroup = (signal: NodeJS.Signals) => {
@@ -377,42 +387,31 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
    */
   function evaluateIdleStop(): void {
     if (closed) return;
-    const now = Date.now();
-    if (!nextOwned) {
-      // The attached case: a Next.js started by a terminal's `npm run dev`, or left by an older
-      // generation. Without this branch the three-minute promise sat inert with no trace at all -
-      // the status line said `next: "running"`, `activeRequests: 0`, forever.
-      idleState = nextAttached ? "not-owned" : "idle";
+    const decision = evaluateServerIdlePolicy({
+      now: Date.now(),
+      owned: nextOwned,
+      attached: nextAttached,
+      activeRequests,
+      lastActivityAt,
+      idleTimeoutMs: timeoutMs,
+      activityTimeoutMs: activityMs,
+      runtimeBusy: runtimeBusy(),
+      runDeferredSince,
+      runDeferralMs: RUN_DEFERRAL_MS,
+      runDeferralMaxMs: RUN_DEFERRAL_MAX_MS,
+    });
+    idleState = decision.state;
+    runDeferredSince = decision.runDeferredSince;
+    if (decision.action === "stop") {
+      clearIdleTimer();
+      void stopNext();
+      return;
+    }
+    if (decision.deadline === null) {
       clearIdleTimer();
       return;
     }
-    if (timeoutMs === 0 && activityMs === 0) {
-      idleState = "disabled";
-      clearIdleTimer();
-      return;
-    }
-    const grace = timeoutMs > 0 && activeRequests === 0 ? lastActivityAt + timeoutMs : null;
-    const ceiling = activityMs > 0 ? lastActivityAt + activityMs : null;
-    const deadline = grace !== null && ceiling !== null ? Math.min(grace, ceiling) : grace ?? ceiling;
-    if (deadline === null) {
-      idleState = "active";
-      clearIdleTimer();
-      return;
-    }
-    if (now < deadline) {
-      idleState = "armed";
-      armIdleStop(deadline);
-      return;
-    }
-    if (runtimeBusy() && (runDeferredSince === null || now - runDeferredSince < RUN_DEFERRAL_MAX_MS)) {
-      runDeferredSince = runDeferredSince ?? now;
-      idleState = "waiting-for-run";
-      armIdleStop(now + RUN_DEFERRAL_MS);
-      return;
-    }
-    idleState = "idle";
-    clearIdleTimer();
-    void stopNext();
+    armIdleStop(decision.deadline);
   }
 
   const ensureNext = async () => {
@@ -436,6 +435,7 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
       const plan = nextLauncherSpawn({ cwd: packageRoot, nextPort, launcher, env: process.env });
       const child = spawn(plan.file, plan.args, plan.options);
       nextChild = child;
+      options.onNextChild?.(child);
       nextOwned = true;
       nextAttached = false;
       touchActivity();
@@ -446,6 +446,7 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
         child.stdin?.destroy();
         if (nextChild === child) {
           nextChild = null;
+          options.onNextChild?.(null);
           nextOwned = false;
         }
         log("Next.js exited (code=" + String(code) + ", signal=" + String(signal) + ")");
@@ -498,11 +499,15 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
       sendError(response, 503, "Gateway is shutting down");
       return;
     }
-    if (!authorized(request)) {
+    if (!(options.authorize ? options.authorize(request) : authorized(request))) {
       sendError(response, 403, "Remote access is not authorized");
       return;
     }
     if (request.method === "GET" && request.url?.split("?")[0] === "/__gateway/status") {
+      if (!isLoopbackPeer(request)) {
+        sendError(response, 403, "Gateway status is available only to local clients");
+        return;
+      }
       void portOpen(nextPort).then((nextAvailable) => {
         if (response.destroyed) return;
         response.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
@@ -576,6 +581,10 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
     }
 
     if (request.method === "POST" && request.url?.split("?")[0] === "/__gateway/stop-next") {
+      if (!isLoopbackPeer(request)) {
+        sendError(response, 403, "Stopping Next.js is available only to local clients");
+        return;
+      }
       void (async () => {
         // This is an explicit stop request: terminate the owned Next.js process even when
         // requests or streams are active. Those connections will close with the child.
@@ -702,7 +711,7 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
       clientSocket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
       return;
     }
-    if (!authorized(request)) {
+    if (!(options.authorize ? options.authorize(request) : authorized(request))) {
       clientSocket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       return;
     }

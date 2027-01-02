@@ -1,22 +1,26 @@
-// `npm run dev:lan` / `npm run start:lan`: next on 0.0.0.0, with PI_WEB_HOSTNAME set so the
-// server knows it is exposed (it switches off what must stay on this computer, such as a
-// chat reading the user's files). Setting it from a script keeps it working on Windows.
-import { createRequire } from "node:module";
+// LAN mode uses the same persistent gateway/supervisor as the loopback and Tailscale entry
+// points. The listener remains bound while its owned Next.js child sleeps, so the next browser
+// request can wake Next without changing the public port or the Tailscale Serve target.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 
-import { ensureRuntime, stopOwnedHostGateway, runtimeLaunchLine, openNextServerLog, LOG_MAX_BYTES, LOG_KEEP_BYTES, trackDevServerChild, armDevServerRecordCleanup } from "../bin/runtime.mjs";
+import {
+  ensureRuntime,
+  runtimeStatus,
+  runtimeLaunchLine,
+  stopOwnedHostGateway,
+  trackDevServerChild,
+  clearDevServerRecord,
+  armDevServerRecordCleanup,
+} from "../bin/runtime.mjs";
 import { applyTailscaleDevHostname } from "../bin/tailscale-dev-origin.mjs";
+import { startRemoteGateway } from "../runtime/gateway.ts";
 
 const require = createRequire(import.meta.url);
 const { checkNetworkExposure } = require("../bin/network-exposure-warning.js");
-const { keepAliveArgs } = require("../bin/keep-alive.js");
-const { readPortArgument, stripPortArguments, resolveServerPort, applyDevDistDir } = require("../bin/worktree-port.js");
-const { resolveNextBin } = require("../bin/next-launch.js");
-const { wireChildProcessLifecycle, spawnOwnedChildProcess } = require("../bin/process-lifecycle.js");
-const { getNextNodeArgs } = require("../bin/pi-web-node-args.js");
+const { readPortArgument, resolveServerPort } = require("../bin/worktree-port.js");
 const { applyDevEnvDefaults, applyServerMemoryEnv } = require("../bin/server-flags.js");
-const { planNextServerStdio, createNextLogWriter, attachNextLogTee, serverLogLaunchLine } = require("../bin/server-log.js");
 
 const HOSTNAME = "0.0.0.0";
 const mode = process.argv[2];
@@ -36,65 +40,55 @@ function fail(message) {
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const scriptArgs = process.argv.slice(3);
-const nextArgsFromCli = scriptArgs.filter((arg) => arg !== "--no-runtime");
 const requestedPort = readPortArgument(scriptArgs, process.env);
 const configuredPort = (value, fallback) => {
   const port = Number(value);
   return Number.isInteger(port) && port > 0 && port <= 65_535 ? port : fallback;
 };
-// Tailscale Serve's stable HTTPS endpoint is configured to proxy to the gateway port
-// (30141 by default). After retiring this checkout's gateway, the direct LAN server starts
-// allocation at that configured port so the existing HTTPS mapping keeps working. If another
-// process still owns it, the shared allocator advances to the next available port.
-const gatewayPort = configuredPort(process.env.PI_WEB_GATEWAY_PORT, 30141);
-// Keep the configured Tailscale Serve entry point as the automatic starting port. The
-// allocator itself detects occupied listeners and walks forward; explicit --port values
-// are never rewritten or rejected based on gateway defaults.
-const lanStartPort = gatewayPort;
+const publicStartPort = configuredPort(process.env.PI_WEB_GATEWAY_PORT, 30141);
 
-let nextBin;
+// Retire only this checkout's old loopback gateway before binding the public LAN listener.
 try {
-  nextBin = resolveNextBin(root);
+  const previous = await stopOwnedHostGateway({ cwd: root });
+  if (previous.stopped) console.log(`[pi-web] stopped this checkout's previous gateway on port ${String(previous.port)}`);
+  else if (previous.unidentified) fail(`found a legacy gateway on port ${String(previous.port)} but could not prove its ownership; refusing to start another web server`);
+  else if (previous.foreign) console.warn(`[pi-web] left port ${String(previous.port)} untouched because its listener did not identify itself as this checkout's gateway`);
 } catch (error) {
-  fail(error instanceof Error ? error.message : String(error));
+  fail(`could not stop this checkout's previous gateway safely: ${error instanceof Error ? error.message : String(error)}`);
 }
 
-// Retire this checkout's loopback gateway before starting the direct LAN server. The gateway
-// and its on-demand Next process are separate listeners and must not remain as a second entry.
+let publicPort;
 try {
-  const gateway = await stopOwnedHostGateway({ cwd: root });
-  if (gateway.stopped) console.log(`[pi-web] stopped this checkout's host gateway on port ${String(gateway.port)} for direct LAN serving`);
-  else if (gateway.unidentified) fail(`found a legacy gateway on port ${String(gateway.port)} but could not prove its ownership; refusing to start another web server`);
-  else if (gateway.foreign) console.warn(`[pi-web] left port ${String(gateway.port)} untouched because its listener did not identify itself as this checkout's gateway`);
-} catch (error) {
-  fail(`could not stop this checkout's host gateway safely: ${error instanceof Error ? error.message : String(error)}`);
-}
-
-let port;
-try {
-  // Allocate on the host this server binds, starting after the gateway's reserved listener ports.
   const portEnv = { ...process.env };
   if (requestedPort === undefined) {
-    // Let the allocator scan from the first non-gateway port instead of treating a synthetic
-    // PI_WEB_PORT as an explicit user request (which would fail rather than walk when occupied).
     delete portEnv.PI_WEB_PORT;
     delete portEnv.PORT;
     delete portEnv.npm_config_port;
   }
-  port = await resolveServerPort({
+  publicPort = await resolveServerPort({
     env: portEnv,
     explicitPort: requestedPort,
     host: HOSTNAME,
-    startPort: lanStartPort,
+    startPort: publicStartPort,
   });
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
 }
-// The Pi SDK runtime, before the web process. A LAN-exposed web server does not expose the
-// runtime: the runtime binds a private socket (Unix socket, or 127.0.0.1), authenticates every
-// request with the endpoint token, and refuses any network address. Only this web process talks
-// to it, and it is the only thing reachable over the LAN.
-process.env.PI_WEB_GATEWAY_NEXT_MODE ??= mode;
+
+// The public listener and private Next child must never claim the same port. The default private
+// port remains 30142 unless the caller explicitly chose it for the public listener.
+let nextPort;
+try {
+  const firstInternalPort = Number(publicPort) === 30142 ? 30143 : 30142;
+  nextPort = await resolveServerPort({ env: {}, host: "127.0.0.1", startPort: firstInternalPort });
+} catch (error) {
+  fail(`could not allocate a private Next.js port: ${error instanceof Error ? error.message : String(error)}`);
+}
+
+process.env.PI_WEB_GATEWAY_NEXT_MODE = mode;
+process.env.PI_WEB_GATEWAY_NEXT_PORT = String(nextPort);
+
+// Start/adopt the Pi runtime independently. The web supervisor never owns or stops it.
 if (!scriptArgs.includes("--no-runtime")) {
   try {
     const runtime = await ensureRuntime({ cwd: root, ensureGateway: false });
@@ -105,52 +99,71 @@ if (!scriptArgs.includes("--no-runtime")) {
   }
 }
 
-// A server on 0.0.0.0 is the one whose failures are worth a file: nobody is watching the
-// terminal when the machine that reaches it is a phone. bin/server-log.js.
-const serverLog = openNextServerLog(root, process.env);
-console.log(
-  `[pi-web] LAN ${mode} server port: ${port} · `
-  + (requestedPort ? "as requested" : `first free port from ${String(lanStartPort)}`)
-  + ` · ${serverLogLaunchLine(serverLog)}`
-  + " · -p / --port / PI_WEB_PORT override",
-);
-
-// Next's production server retires an idle keep-alive connection after five seconds, and a
-// browser happily reuses a socket the server closed at the same moment: the request is
-// refused, and the service worker answers that with a fallback page (e2e/offline-navigation.mjs).
-// The server's window has to outlast the browser's reuse window. See bin/keep-alive.js.
-const keepAlive = mode === "start" ? keepAliveArgs(process.env) : [];
-// One heap ceiling for every way of starting the server, dev included:
-// `next dev` on its own gives the server child half of physical RAM.
 const env = { ...process.env, PI_WEB_HOSTNAME: HOSTNAME };
 if (mode === "dev") {
-  // Bind 0.0.0.0 is reachable through Tailscale's MagicDNS name, but Next 16
-  // blocks cross-origin dev resources (HMR) unless next.config.ts adds it
-  // to allowedDevOrigins. Resolve it before Next evaluates the config;
-  // allowedDevOrigins has no effect for `start`, so skip the probe there.
   await applyTailscaleDevHostname(env);
+  applyDevEnvDefaults(env);
 }
 applyServerMemoryEnv(env, mode);
-if (mode === "dev") {
-  applyDevEnvDefaults(env);
-  applyDevDistDir(env, port);
-}
-function startNext() {
-  // Same rule as every other launcher: the server's words are tee'd - to this launcher's
-  // stdout/stderr and to `next-<checkout key>.log`. bin/server-log.js.
-  const plan = planNextServerStdio({ log: serverLog, isTTY: Boolean(process.stdout.isTTY), env });
-  const child = spawnOwnedChildProcess(process.execPath, getNextNodeArgs(nextBin, [mode, "-H", HOSTNAME, ...stripPortArguments(nextArgsFromCli), ...keepAlive, "-p", port]), {
-    cwd: root,
-    stdio: plan.stdio,
-    env: plan.env,
-  });
-  if (plan.mode === "tee") {
-    attachNextLogTee(child, createNextLogWriter(serverLog, { maxBytes: LOG_MAX_BYTES, keepBytes: LOG_KEEP_BYTES }));
+Object.assign(process.env, env);
+
+let runtimeBusy = false;
+const refreshRuntimeStatus = async () => {
+  try {
+    const status = await runtimeStatus({ cwd: root });
+    const info = status?.info ?? {};
+    const running = Number(info.running ?? info.sessions?.running ?? 0);
+    runtimeBusy = Number.isFinite(running) && running > 0;
+  } catch {
+    // An unreadable runtime status is treated as busy: uncertainty must not cut an active run's UI.
+    runtimeBusy = true;
   }
-  trackDevServerChild(root, child, { port, launcher: "lan-server.mjs" });
-  return child;
-}
+};
+await refreshRuntimeStatus();
+const statusRefresh = setInterval(() => { void refreshRuntimeStatus(); }, 5_000);
+statusRefresh.unref?.();
+
 armDevServerRecordCleanup(root);
-// A server that asks to restart gets a new process on the same port, up to the
-// restart budget (bin/process-lifecycle.js).
-wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext });
+const log = (message, level = "INFO") => {
+  console.log(level === "ERROR" ? `[pi-web] ERROR ${message}` : `[pi-web] LAN ${message}`);
+};
+let gateway;
+try {
+  gateway = await startRemoteGateway({
+    cwd: root,
+    runtimeStatus: () => ({ running: runtimeBusy ? 1 : 0 }),
+    port: Number(publicPort),
+    host: HOSTNAME,
+    nextPort: Number(nextPort),
+    // checkNetworkExposure refuses LAN binding without a password. Next's own middleware remains
+    // the authority for end-user authentication; gateway control endpoints are loopback-only.
+    authorize: () => true,
+    onNextChild: (child) => {
+      if (child?.pid) trackDevServerChild(root, child, { port: Number(publicPort), launcher: "lan-server.mjs" });
+      else clearDevServerRecord(root, process.env, process.pid);
+    },
+    log,
+  });
+} catch (error) {
+  clearInterval(statusRefresh);
+  fail(`could not start the LAN supervisor: ${error instanceof Error ? error.message : String(error)}`);
+}
+
+console.log(`[pi-web] LAN ${mode} supervisor listening on 0.0.0.0:${String(gateway.port)} · private Next.js port ${String(nextPort)}`);
+console.log("[pi-web] Next.js starts on demand and stops after the shared server idle policy; the Pi runtime remains independent.");
+
+let shuttingDown = false;
+const shutdown = async (signal) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  clearInterval(statusRefresh);
+  try {
+    await gateway.close();
+  } catch (error) {
+    console.error(`[pi-web] LAN supervisor shutdown failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  clearDevServerRecord(root, process.env, process.pid);
+  process.exit(signal === "SIGINT" ? 130 : 143);
+};
+process.once("SIGINT", () => { void shutdown("SIGINT"); });
+process.once("SIGTERM", () => { void shutdown("SIGTERM"); });
