@@ -1,3 +1,4 @@
+import { isSendLaterTaskName } from "../send-later";
 import { describeRunError } from "./run-error";
 import type { ScheduledTaskEvent } from "./types";
 
@@ -62,7 +63,19 @@ export function describeRunNotification(event: ScheduledTaskEvent, t: Translate)
 
   switch (event.status) {
     case "succeeded":
-      return { ...base, title: t("scheduled.notify.succeeded"), body: event.taskName, sound: true };
+      // A composer Send Later run IS a delivery: it succeeds the moment the prompt lands in
+      // the conversation, which is the moment the conversation's turn BEGINS. The notice pops
+      // exactly then, and "Scheduled task finished" over a reply that has not started is the
+      // report — the title asked for is "Scheduled task starts". A cron task's succeeded run
+      // is a finished agent turn and keeps "finished".
+      return {
+        ...base,
+        title: isSendLaterTaskName(event.taskName)
+          ? t("scheduled.notify.sendLaterStarts")
+          : t("scheduled.notify.succeeded"),
+        body: event.taskName,
+        sound: true,
+      };
     case "failed":
       return { ...base, title: t("scheduled.notify.failed"), body: `${withError(event.taskName)}${pausedNote}`, sound: false };
     case "aborted":

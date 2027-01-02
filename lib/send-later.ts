@@ -222,7 +222,7 @@ export interface SendLaterRequest {
 export function sendLaterTaskName(prompt: string, atMs: number, locale?: string, sessionTitle?: string | null): string {
   const label = (sessionTitle?.replace(/\s+/g, " ").trim() || prompt.replace(/\s+/g, " ").trim()).slice(0, 48);
   const stamp = formatSendLaterTime(atMs, locale).replace(/[/,]/g, "-");
-  const name = label ? `Send later · ${stamp} · ${label}` : `Send later · ${stamp}`;
+  const name = label ? `${SEND_LATER_TASK_PREFIX}${stamp} · ${label}` : `${SEND_LATER_TASK_PREFIX}${stamp}`;
   return name.slice(0, MAX_NAME_LENGTH);
 }
 
@@ -313,9 +313,23 @@ export function buildSendLaterTaskInput(
   };
 }
 
+/**
+ * The name prefix every composer Send Later task carries. One source for the builder
+ * (`sendLaterTaskName`) and every reader of the name — the run notification's title decides
+ * "Scheduled task starts" from "Scheduled task finished" off this prefix (the scheduler's
+ * `notification-text.ts`), and a drifting literal there is a finished-run sentence on a task
+ * that has only just begun.
+ */
+export const SEND_LATER_TASK_PREFIX = "Send later · ";
+
+/** The task's NAME says Send Later: the run event carries the name, not the schedule. */
+export function isSendLaterTaskName(name: string | undefined): boolean {
+  return (name ?? "").startsWith(SEND_LATER_TASK_PREFIX);
+}
+
 /** A task the composer put there, for the pill's "N pending" and the Scheduled page. */
 export function isSendLaterTask(task: { name?: string; schedule?: { kind?: string } }): boolean {
-  return task.schedule?.kind === "once" && (task.name ?? "").startsWith("Send later · ");
+  return task.schedule?.kind === "once" && isSendLaterTaskName(task.name);
 }
 
 /** The moment a Send Later task is set to send, or null when it has none (`manual`). */
