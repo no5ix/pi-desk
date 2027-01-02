@@ -272,10 +272,16 @@ export function planComposerSpacer(args: {
   painted: number;
   deferred: number;
   window: ComposerScrollWindow;
+  /** A tail-attached reader follows the new maximum when the spacer shrinks. */
+  allowTailShrink?: boolean;
   tolerancePx?: number;
 }): ComposerSpacerPlan {
   if (args.height >= args.painted) return { kind: "grow", target: args.height };
   const pending = args.deferred < 0 ? args.height : Math.min(args.deferred, args.height);
+  // A reader following the tail wants the spacer to track the composer's actual height. The
+  // browser may clamp scrollTop as it shrinks; the transcript ResizeObserver then reattaches the
+  // tail before paint. Detached readers keep the original hold-to-protect-reading-position rule.
+  if (args.allowTailShrink) return { kind: "shrink", target: pending };
   const rule = classifyComposerSpacerShrink(args.window, args.painted, pending, args.tolerancePx);
   // Both clamp windows are held: at the tail the clamp slides the whole transcript down by the
   // band's shrink, and a slice above the tail slides a slice of the text with nothing to show for
