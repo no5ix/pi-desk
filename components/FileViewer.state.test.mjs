@@ -71,6 +71,7 @@ test("TextFileViewer snapshots and restores lightweight tab state", () => {
   // what the next open reads: a mode the shell picked by default must not come back dressed
   // up as the reader's choice.
   assert.match(block, /displayModePicked: initialDisplayModePicked,/);
+  assert.match(block, /initialState\?\.displayModePicked === true && isFileViewerDisplayMode\(initialState\.displayMode\)/);
   // The writer persists the supported view accepted by the viewer into the shell record.
   assert.match(block, /viewerStateRef\.current\.displayMode = next;/);
   assert.match(block, /viewerStateRef\.current\.wrapLines = next/);
