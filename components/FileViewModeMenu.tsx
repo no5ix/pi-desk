@@ -2,12 +2,12 @@
 
 // Fork-owned: the file header's **one** view control (2026-12, by request).
 //
-// The header used to close with a strip of four glyph tabs — Preview, Diff, Edit —
-// and a narrow panel paid for them by losing the controls in front of the strip. The four
+// The header used to close with a strip of three glyph tabs — Preview, Diff, Edit —
+// and a narrow panel paid for them by losing the controls in front of the strip. The three
 // are now one button at the row's rightmost spot: the current view's **glyph**, a small caret
 // beside it, and the list of the views this file has in a menu under the button. Choosing a
 // row moves the button's glyph to that view, so the row says what is on screen without the
-// four boxes.
+// old boxes.
 //
 // The button paints **no words** (2026-12, by request): `File Mode` is its accessible name
 // and `File view mode` its tooltip, and the list's rows carry the words of every view. The
@@ -15,7 +15,7 @@
 // theirs (`.file-viewer-mode-label`).
 //
 // The button wears no plate of its own (`.file-viewer-mode-menu` in the theme sheet): the
-// strip filled every tab, and a row of four filled boxes read as four controls. Its ground
+// strip filled every tab, and the old row of filled boxes read as separate controls. Its ground
 // is the header's page at rest, the row's hover plate under the pointer, the accent ink
 // while its list is open — the language the row's other switches already speak.
 //
