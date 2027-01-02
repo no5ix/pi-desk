@@ -173,8 +173,7 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
       // The tab claims **no** view of its own, so the shell's default answers when the
       // viewer opens it: the buffer on the desktop, the rendered document on the web, and
       // the file's own view for a file with neither. A view written here is a claim the
-      // reader never made, and a
-      // hard-coded view can outlive the shell default.
+      // reader never made; a hard-coded view can outlive the shell default.
       next.initialDisplayMode = undefined;
       next.viewerState = {
         displayMode: defaultFileDisplayModeForPath(tab.filePath),
