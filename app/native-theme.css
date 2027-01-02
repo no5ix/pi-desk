@@ -12935,25 +12935,10 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   height: 16px;
 }
 
-/* The display-mode switch (Preview / Diff / Edit) is a segmented control, not a
-   row of chips: square corners, and the row's full height, so the active plate is the
-   header's tab and not a rounded box floating inside it.
-
-   Three more rules complete the tab language. No gutter between the tabs — four labels
-   with 4px of the band between each read as four loose chips, and the row is one strip.
-   A tighter label (6px, not the switch's 8px), so four tabs cost the header less width.
-   And a plate at rest on **every** tab, the lit one included: the header's own surface at
-   its weakest, and the pointer's answer the stronger plate. The strip is one band of four
-   equal boxes, and picking one of them paints nothing (2026-12, by request): the tab the
-   reader is on is the tab whose glyph is lit, not a box filled deeper than its neighbours —
-   the same language as the row's other switches, where "the plate is the pointer's, never
-   the control's". The tokens are declared on the row, so the states mix the same colour at
-   two strengths: rest and pointer.
-
-   **2026-12, third pass:** the file header no longer carries the four tabs — its views are
-   one `File Mode` button (`.file-viewer-mode-menu`, written below), which opts out of every
-   plate in this section. The strip rules stay for the row that still has a strip: the artifact
-   panel's Source/Preview pair, followed by Copy and Download. */
+/* The artifact panel's Source/Preview switch is a segmented control, not a row of
+   chips: square corners and the row's full height. Its two tabs share an edge, a plate
+   at rest, and a stronger plate on hover. The file header uses one File Mode menu button
+   and opts out of these segmented-tab rules. */
 .file-viewer-toolbar .file-viewer-mode-switch,
 .artifact-panel-toolbar .file-viewer-mode-switch {
   /* The plate at rest is the header's ink at its weakest, not `--surface` mixed over
@@ -12975,10 +12960,8 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
      header's rule and the label sat low. */
   height: calc(var(--panel-header-h) - var(--hairline));
   min-height: 0;
-  /* The strip's box is the whole of its tabs. As a flex item its default is to shrink,
-     and a header under pressure then answered the outline's floor with a box narrower
-     than the four buttons it draws (the floor is the sum below, so the column keeps the
-     buttons' width either way; this is what keeps the strip's own box honest). */
+  /* The artifact strip's box is the whole of its two tabs. As a flex item its default is to shrink,
+     and a header under pressure must not make the tabs narrower than their content. */
   flex: 0 0 auto;
   align-items: center;
   border: 0;
@@ -23053,7 +23036,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
      into the row instead of standing out of it. */
   --git-tab-plate-active: var(--tab-plate);
   display: flex;
-  /* The segments fill the strip's height, as the file header's four labels fill its
+  /* The segments fill the strip's height, as the artifact strip fills its
      header: the plate reaches the row's rule top and bottom, so the strip reads as one
      band of tabs and not as a row of plates centred in the row. */
   align-items: stretch;
@@ -23227,7 +23210,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 
 /* The commit page's strip is its row's only content, so it takes the row: the strip
    fills the row's height and width and the three segments split it evenly, edge to edge,
-   as the file header's four labels close their row. The row's inline padding is given
+   as the file mode menu closes its row. The row's inline padding is given
    back on both edges — a strip that closes a row ends on the row, and the gap after the
    last tab read as a button missing from the strip. The trailing edge is the side
    column's own rule (0,3,0, `padding-right: 14px` for the split handle's reach), so the
