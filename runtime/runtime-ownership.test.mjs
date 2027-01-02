@@ -16,6 +16,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createServer, connect } from "node:net";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
@@ -31,7 +32,7 @@ import {
   writeRuntimeEndpoint,
 } from "../lib/runtime-endpoint.ts";
 import { readInstallStamp } from "../lib/runtime-install-stamp.mjs";
-import { ensureRuntime, runtimeLaunchLine, runtimeLogPath, RUNTIME_START_ARGS as START_ARGS, stopRuntime as supervisorStop } from "../bin/runtime.mjs";
+import { ensureRuntime, runtimeLaunchLine, runtimeLogPath, RUNTIME_START_ARGS as START_ARGS, stopOwnedHostGateway, stopRuntime as supervisorStop } from "../bin/runtime.mjs";
 import { RUNTIME_PROTOCOL_VERSION } from "../lib/runtime-protocol.ts";
 import { closeRuntimeClient, connectRuntime, getRuntimeStatus, requestRuntime } from "../lib/runtime-client.ts";
 
@@ -347,6 +348,43 @@ test("an install that rewrote the same content is not news, and is not a reason 
     assert.match(readFileSync(env.PI_RUNTIME_LOG, "utf8"), /install tree rewritten with identical content: staying/);
   } finally {
     await stopRuntime(live.child);
+    for (const dir of [projectRoot, agentDir]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ensureGateway controls only the gateway and never stops the adopted Pi SDK runtime", async () => {
+  const projectRoot = checkoutRoot();
+  const agentDir = mkdtempSync(join(tmpdir(), "pi-own-agent-gateway-option-"));
+  const probe = createServer();
+  await new Promise((resolve, reject) => { probe.once("error", reject); probe.listen(0, "127.0.0.1", resolve); });
+  const gatewayPort = probe.address().port;
+  await new Promise((resolve) => probe.close(resolve));
+  const env = { ...runtimeEnv(agentDir, projectRoot), PI_WEB_GATEWAY_PORT: String(gatewayPort) };
+  const before = await startRuntime(env);
+  const isOpen = () => new Promise((resolve) => {
+    const socket = connect({ host: "127.0.0.1", port: gatewayPort });
+    socket.setTimeout(300);
+    socket.once("connect", () => { socket.destroy(); resolve(true); });
+    socket.once("error", () => resolve(false));
+    socket.once("timeout", () => { socket.destroy(); resolve(false); });
+  });
+  try {
+    const skipped = await ensureRuntime({ cwd: projectRoot, env, ensureGateway: false });
+    assert.equal(skipped.record.pid, before.endpoint.pid, "the existing runtime is adopted");
+    assert.equal(await isOpen(), false, "ensureGateway:false does not create a gateway");
+    assert.equal(before.child.exitCode, null, "skipping the gateway leaves the runtime alive");
+    const defaulted = await ensureRuntime({ cwd: projectRoot, env });
+    assert.equal(defaulted.record.pid, before.endpoint.pid, "the default path still adopts the same runtime");
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline && !(await isOpen())) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(await isOpen(), true, "the default ensureRuntime behavior starts the gateway");
+    const stopped = await stopOwnedHostGateway({ cwd: projectRoot, env });
+    assert.equal(stopped.stopped, true, "the owned gateway is stopped through its authenticated lifecycle route");
+    assert.equal(before.child.exitCode, null, "stopping the gateway does not stop the Pi SDK runtime");
+    assert.equal((await healthOf(before.endpoint)).status, 200, "the runtime still answers health after gateway shutdown");
+  } finally {
+    if (await isOpen()) await stopOwnedHostGateway({ cwd: projectRoot, env }).catch(() => {});
+    await stopRuntime(before.child);
     for (const dir of [projectRoot, agentDir]) rmSync(dir, { recursive: true, force: true });
   }
 });
