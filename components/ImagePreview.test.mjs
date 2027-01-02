@@ -104,7 +104,9 @@ test("image navigation is serialized and uses an animated three-image track", ()
 
 
 test("a continuous trackpad momentum tail cannot trigger a second page turn", () => {
-  assert.match(source, /WHEEL_GESTURE_END_MS = 250/);
+  assert.match(source, /WHEEL_GESTURE_END_MS = 500/);
+  assert.match(source, /WHEEL_NEW_GESTURE_GAP_MS = 180/);
+  assert.match(source, /const quietFor = now - wheel\.lastEventAt/);
   assert.match(source, /wheel\.locked/);
   assert.match(source, /wheel\.lastEventAt/);
   assert.doesNotMatch(source, /WHEEL_COOLDOWN_MS/);
