@@ -323,12 +323,6 @@ export async function executeRun(
     const promptDone = new Promise<void>((resolve) => { resolveDone = resolve; });
     let lastAssistant: Record<string, unknown> | undefined;
     let promptError: string | undefined;
-    // A targeted follow-up is queued behind a run that already owns this session. Its
-    // user row can be appended before that run emits agent_end, so the first agent_end
-    // after admission is still the previous run's completion. Wait for the next
-    // agent_start/agent_end pair before settling this scheduled run.
-    let queuedPreviousRunEnded = false;
-    let queuedFollowUpStarted = false;
     const askedFor = new Set<string>();
     unsubscribe = session.onEvent((event) => {
       if (event.type === "extension_ui_request") {
@@ -347,64 +341,28 @@ export async function executeRun(
         if (message?.role === "assistant") lastAssistant = message;
       } else if (event.type === "prompt_error") {
         promptError = typeof event.errorMessage === "string" ? event.errorMessage : "Prompt failed";
-      } else if (event.type === "agent_start") {
-        // The queued follow-up only starts after the pre-existing run has ended. Requiring
-        // this transition prevents that earlier run's agent_end from finishing the task.
-        if (queuedBehindRun && queuedPreviousRunEnded && ourUserRowLanded) {
-          queuedFollowUpStarted = true;
-        }
-      } else if (event.type === "agent_end") {
-        if (queuedBehindRun) {
-          if (!queuedPreviousRunEnded) {
-            // This is the run that was already in progress when Send Later was admitted.
-            queuedPreviousRunEnded = true;
-          } else if (queuedFollowUpStarted && ourUserRowLanded && event.willRetry !== true) {
-            // The follow-up's own agent_end (after any auto-retries) is its completion.
-            resolveDone();
-          }
-        }
       } else if (event.type === "prompt_done") {
-        // Only for the plain path. A queued-mode `prompt_done` is another submission's
-        // (the conversation's own run, the composer's queue) — never this run's end.
-        if (!queuedBehindRun) resolveDone();
+        resolveDone();
       }
     });
 
-    // A conversation with a run in flight refuses a bare prompt ("Agent is already
-    // processing"); pi's own answer is to queue it. `streamingBehavior: "followUp"` is
-    // exactly that: while streaming pi queues, while idle pi ignores the flag and starts
-    // directly (agent-session.js passes the behaviour only `isStreaming`), so the flag is
-    // safe by state and the pre-send read only chooses how the run watches for its end.
-    let targetBusy = targetSessionId !== null
-      && typeof session.isRunning === "function"
-      && session.isRunning() === true;
-    queuedBehindRun = targetBusy;
-    // A live conversation page can now prepare the same optimistic row and entrance animation
-    // used by Send Now. This is presentation only: the scheduler remains the sole sender.
-    // Give the browser a short head start; with no page connected the unattended run still
-    // proceeds normally after this bounded grace period.
-    if (isSendLaterTask(task) && info.trigger !== "manual" && !targetBusy) {
+    // Send Later is the composer's deferred Steer action. Pi's `steer` behavior
+    // queues the message into an active run and starts it immediately when idle, matching
+    // the manual composer path. Do not wait for the current assistant response: acceptance
+    // by the session is delivery, and the scheduler lock must be released at that boundary.
+    const isTargetedSendLater = isSendLaterTask(task) && targetSessionId !== null;
+    if (isSendLaterTask(task) && info.trigger !== "manual") {
+      // Presentation is advisory only. It must never delay dispatch past the scheduled time.
       onPromptPreparing?.(sessionId);
-      await new Promise<void>((resolve) => setTimeout(resolve, SEND_LATER_PRESENTATION_GRACE_MS));
-      // The target may have become busy while the browser played the entrance. Re-read the
-      // session state at the dispatch boundary so this prompt queues as a follow-up instead
-      // of racing the reader's newly started run and being rejected.
-      targetBusy = targetSessionId !== null
-        && typeof session.isRunning === "function"
-        && session.isRunning() === true;
-      queuedBehindRun = targetBusy;
-      if (timedOut) return timeLimit();
     }
-    // send() resolves once the prompt is accepted; the run itself ends with prompt_done.
     const admitted = await Promise.race([
       session.send({
         type: "prompt",
         message: task.prompt,
         ...(promptImages ? { images: promptImages } : {}),
-        ...(targetBusy ? { streamingBehavior: "followUp" as const } : {}),
+        ...(isTargetedSendLater ? { streamingBehavior: "steer" as const } : {}),
       }).then(() => {
         promptAdmitted = true;
-        followUpQueued = targetBusy;
         return true;
       }),
       gaveUp.then(() => false),
@@ -424,6 +382,13 @@ export async function executeRun(
     }
     // Opening a session is not delivery. send() resolving is the point at which Pi accepted it.
     onSessionReady?.(sessionId);
+
+    // A targeted Send Later is a delivered steer message, not a background assistant run.
+    // Once Pi accepts it, finish this scheduler run immediately so another expired Send Later
+    // for the same conversation can be admitted without waiting for model generation.
+    if (isTargetedSendLater) {
+      return { status: "succeeded", sessionId, countsAsFailure: false };
+    }
 
     await Promise.race([promptDone, gaveUp]);
     if (timedOut) {
