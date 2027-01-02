@@ -42,15 +42,17 @@ const configuredPort = (value, fallback) => {
   const port = Number(value);
   return Number.isInteger(port) && port > 0 && port <= 65_535 ? port : fallback;
 };
-// The gateway and its on-demand Next server own these two loopback ports. A direct LAN
-// server must never claim either: another checkout's gateway could otherwise attach to it.
+// Tailscale Serve's stable HTTPS endpoint is configured to proxy to the gateway port
+// (30141 by default). After retiring this checkout's gateway, the direct LAN server must
+// take over that same port; moving it would strand the existing HTTPS mapping. The
+// gateway's on-demand Next port remains reserved for the gateway architecture.
 const gatewayPort = configuredPort(process.env.PI_WEB_GATEWAY_PORT, 30141);
 const gatewayNextPort = configuredPort(process.env.PI_WEB_GATEWAY_NEXT_PORT, 30142);
-const reservedGatewayPorts = new Set([gatewayPort, gatewayNextPort]);
+const reservedGatewayPorts = new Set([gatewayNextPort]);
 if (requestedPort !== undefined && reservedGatewayPorts.has(Number(requestedPort))) {
   fail(`Port ${requestedPort} is reserved for the host gateway. Choose a different direct LAN port.`);
 }
-const lanStartPort = Math.max(30143, gatewayPort + 1, gatewayNextPort + 1);
+const lanStartPort = gatewayPort;
 
 let nextBin;
 try {
