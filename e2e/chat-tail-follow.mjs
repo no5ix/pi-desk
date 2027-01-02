@@ -71,11 +71,27 @@ try {
 
   await page.evaluate(() => window.__fixture.streamAndResize(3, 64));
   await page.waitForFunction(() => {
-    const el = document.querySelector(".transcript");
-    return el && Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1
-      && document.querySelectorAll(".message").length === 26
-      && document.querySelector(".composer").getBoundingClientRect().height <= 70;
+    const composer = document.querySelector(".composer");
+    return document.querySelectorAll(".message").length === 26
+      && composer && composer.getBoundingClientRect().height <= 70;
   });
+  try {
+    await page.waitForFunction(() => {
+      const el = document.querySelector(".transcript");
+      return el && Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1;
+    }, { timeout: 5000 });
+  } catch (error) {
+    const geometry = await transcript.evaluate(el => ({
+      top: el.scrollTop,
+      max: el.scrollHeight - el.clientHeight,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      composerHeight: document.querySelector(".composer")?.getBoundingClientRect().height,
+      spacerHeight: document.querySelector(".composer-spacer")?.getBoundingClientRect().height,
+      messageCount: document.querySelectorAll(".message").length,
+    }));
+    throw new Error(`composer shrink did not settle at the tail: ${JSON.stringify(geometry)}`, { cause: error });
+  }
   const shrunkTail = await transcript.evaluate(el => ({ top: el.scrollTop, max: el.scrollHeight - el.clientHeight }));
   assert.ok(Math.abs(shrunkTail.max - shrunkTail.top) <= 1,
     `attached reader lost the tail during streaming/composer shrink: ${JSON.stringify(shrunkTail)}`);
