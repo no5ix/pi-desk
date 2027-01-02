@@ -17,7 +17,6 @@ test("the LAN scripts start Next through the launcher that marks the server as e
   assert.match(source, /ensureRuntime\(\{ cwd: root, ensureGateway: false \}\)/);
   assert.match(source, /nextArgsFromCli = scriptArgs\.filter\(\(arg\) => arg !== "--no-runtime"\)/);
   assert.match(source, /stripPortArguments\(nextArgsFromCli\)/);
-  assert.match(source, /reservedGatewayPorts = new Set\(\[gatewayNextPort\]\)/);
   assert.match(source, /const lanStartPort = gatewayPort/);
   assert.match(source, /Tailscale Serve's stable HTTPS endpoint/);
   assert.match(source, /startPort: lanStartPort/);
@@ -82,7 +81,7 @@ test("the launcher rejects an unknown mode", () => {
   assert.match(result.stderr, /Usage/);
 });
 
-test("the LAN launcher keeps the Tailscale Serve port as its default and reserves the gateway Next port", () => {
+test("the LAN launcher uses the configured Tailscale Serve port as its automatic starting point without reserving fixed ports", () => {
   // Verify the default-port mapping without starting the real production server:
   // next start requires a built .next directory, which is not guaranteed in a
   // developer checkout running this focused test.
@@ -99,6 +98,6 @@ test("the LAN launcher keeps the Tailscale Serve port as its default and reserve
     env,
     encoding: "utf8",
   });
-  assert.equal(gatewayNextPort.status, 1);
-  assert.match(gatewayNextPort.stderr, /Port 30142 is reserved for the host gateway/);
+  assert.notEqual(gatewayNextPort.status, 1, "an explicit port is not rejected by a hardcoded gateway-port rule");
+  assert.doesNotMatch(gatewayNextPort.stderr, /reserved for the host gateway/);
 });
