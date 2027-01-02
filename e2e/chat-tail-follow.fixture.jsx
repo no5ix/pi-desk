@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createTailFollowScheduler, syncChatTailToBottom } from "../lib/chat-tail-follow.ts";
+import { getLiveFollowAttached } from "../lib/chat-lazy-load.ts";
 
 function Fixture() {
   const scrollRef = useRef(null);
@@ -8,6 +9,7 @@ function Fixture() {
   const spacerRef = useRef(null);
   const composerRef = useRef(null);
   const attachedRef = useRef(true);
+  const previousTopRef = useRef(0);
   const mountedRef = useRef(false);
   const generationRef = useRef(1);
   const schedulerRef = useRef(null);
@@ -35,12 +37,21 @@ function Fixture() {
   // Schedule against committed DOM, not the pre-commit scrollHeight observed
   // synchronously by the event handler. React may batch row and composer state;
   // a frame requested before that commit can only land on the previous maximum.
+  // The run rechecks attachment at frame time, exactly like the production hook
+  // (mounted + generation gate the staleness; the tail write is gated on the
+  // live attached state), and a successful write advances the previous-top
+  // baseline so the next scroll event can tell the reader's hand from layout.
   useLayoutEffect(() => {
     if (!mountedRef.current) return;
     schedulerRef.current.schedule(
       generationRef.current,
-      token => mountedRef.current && token === generationRef.current && attachedRef.current,
-      () => syncChatTailToBottom(scrollRef.current, attachedRef.current),
+      token => mountedRef.current && token === generationRef.current,
+      () => {
+        const container = scrollRef.current;
+        if (syncChatTailToBottom(container, attachedRef.current)) {
+          previousTopRef.current = container.scrollTop;
+        }
+      },
     );
   }, [rows, composerHeight, session]);
 
@@ -54,7 +65,9 @@ function Fixture() {
     mountedRef.current = true;
     const syncTail = () => {
       if (disposed) return;
-      syncChatTailToBottom(container, attachedRef.current);
+      if (syncChatTailToBottom(container, attachedRef.current)) {
+        previousTopRef.current = container.scrollTop;
+      }
     };
     const composerObserver = new ResizeObserver(() => {
       // contentRect excludes the composer's padding and border. The spacer must
@@ -67,8 +80,23 @@ function Fixture() {
     });
     const contentObserver = new ResizeObserver(syncTail);
     const onScroll = () => {
-      const gap = container.scrollHeight - container.clientHeight - container.scrollTop;
-      attachedRef.current = gap <= 24;
+      // The browser dispatches a scroll event at a later frame boundary than
+      // the write that queued it. A gap-only rule measures an unmoved tail
+      // viewport against a document that has since grown and reads it as a
+      // detach - and every tail sync is gated on attached, so the follow dies
+      // for the rest of the session. The production rule (hooks/useAgentSession
+      // handleScrollPositionChange) reads movement, not just the gap: only an
+      // upward hand move detaches; an unmoved viewport keeps its state, and a
+      // viewport at the tail is attached.
+      const wasAttached = attachedRef.current;
+      attachedRef.current = getLiveFollowAttached(
+        wasAttached,
+        previousTopRef.current,
+        container.scrollTop,
+        container.clientHeight,
+        container.scrollHeight,
+      );
+      previousTopRef.current = container.scrollTop;
       if (!attachedRef.current) schedulerRef.current.cancel();
     };
     const onFixtureResize = event => streamAndResize(event.detail.count, event.detail.height);

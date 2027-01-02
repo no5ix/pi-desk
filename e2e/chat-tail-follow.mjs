@@ -6,9 +6,10 @@ import { chromium } from "playwright";
 
 const out = "test-results/chat-tail-follow";
 await mkdir(out, { recursive: true });
-const [hookSource, chatSource] = await Promise.all([
+const [hookSource, chatSource, fixtureSource] = await Promise.all([
   readFile("hooks/useAgentSession.ts", "utf8"),
   readFile("components/ChatWindow.tsx", "utf8"),
+  readFile("e2e/chat-tail-follow.fixture.jsx", "utf8"),
 ]);
 // Keep this browser fixture tied to the production integration it exercises.
 assert.ok(hookSource.includes("createTailFollowScheduler"), "the hook must use the tested frame scheduler");
@@ -18,6 +19,15 @@ assert.ok(chatSource.includes("new ResizeObserver(() => {") && chatSource.includ
   "ChatWindow must reconcile tail geometry from transcript ResizeObserver");
 assert.ok(chatSource.includes("allowTailShrink: tailFollowAttachedRef.current"),
   "the production composer spacer must use the authoritative attached-to-tail state");
+// Scroll events are delivered at a later frame boundary than the write that
+// queued them. A gap-only attached rule reads an unmoved tail viewport against
+// a document that has since grown as a detach, gates off every tail sync, and
+// deadlocks the follow at a stale position. The fixture must derive attachment
+// from the same movement-aware production rule the hook runs.
+assert.ok(fixtureSource.includes("getLiveFollowAttached("),
+  "the fixture must use the production movement-aware tail-attachment rule");
+assert.ok(fixtureSource.includes("previousTopRef.current = container.scrollTop"),
+  "the fixture must keep a previous-top baseline so scroll events can tell a hand move from layout");
 
 await build({
   entryPoints: ["e2e/chat-tail-follow.fixture.jsx"],
