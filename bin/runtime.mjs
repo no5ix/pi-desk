@@ -1098,7 +1098,7 @@ export async function stopDevServer(options = {}) {
   }
   if (childPid === null) {
     clearDevServerRecord(cwd, env);
-    return { stopped: false, reason: "dev server supervisor already stopped; removed the stale record" };
+    return { stopped: false, reason: "dev server already stopped; supervisor record was stale" };
   }
   const childStopped = await killNextChildTree(childPid, graceMs);
   clearDevServerRecord(cwd, env);
