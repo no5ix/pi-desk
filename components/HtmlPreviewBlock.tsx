@@ -120,8 +120,7 @@ export function HtmlPreviewBlock({ code, lang, kind, isStreaming, defaultPreview
   // While it streams, a page that can be drawn faithfully is drawn as it
   // grows, in a frame of its own; the normal preview takes over when it ends.
   const streamable = (kind === "html" || kind === "svg") && canStreamPreview(kind, code);
-  const streamPreview = Boolean(isStreaming) && showPreview && streamable;
-  const shown = previewVisible || streamPreview;
+  const streamPreview = Boolean(isStreaming) && previewEnabled && streamable;
   const previewLocked = Boolean(isStreaming) && !streamable;
   const previewButton = !previewVisible && !streamPreview ? (
     <button
