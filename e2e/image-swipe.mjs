@@ -61,13 +61,14 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}/`;
 
 /** A pointer's press and release, of the type the gesture is supposed to be. */
-const drag = ({ x1, y1, x2, y2, pointerType, isPrimary = true }) => {
+const drag = ({ x1, y1, x2, y2, pointerType, isPrimary = true, duplicatePointerUp = false }) => {
   const target = document.querySelector(".image-preview-dialog[open] .image-preview-image");
   const fire = (type, x, y) => target.dispatchEvent(new PointerEvent(type, {
     bubbles: true, cancelable: true, composed: true, pointerType, pointerId: 7, clientX: x, clientY: y, isPrimary,
   }));
   fire("pointerdown", x1, y1);
   fire("pointerup", x2, y2);
+  if (duplicatePointerUp) fire("pointerup", x2, y2);
 };
 
 const read = () => {
@@ -177,8 +178,8 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
 
     // A swipe ends in a click of its own: that click is not a tap, and the tap that
     // follows it is.
-    await page.evaluate(drag, { x1: from, y1: y, x2: to, y2: y, pointerType: "touch" });
-    await page.waitForTimeout(260);
+    await page.evaluate(drag, { x1: from, y1: y, x2: to, y2: y, pointerType: "touch", duplicatePointerUp: true });
+    await page.waitForTimeout(300);
     const afterSwipe = await page.evaluate(read);
     assert.equal(afterSwipe.label, "3 / 3", `the swipe's own click did not close the overlay (${afterSwipe.label})`);
     await page.mouse.click(Math.round(box.x + box.width / 2), y);
