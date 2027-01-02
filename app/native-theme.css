@@ -11653,19 +11653,6 @@ html.dark {
   --md-table-row-bg: color-mix(in srgb, var(--editor-fg) 3%, transparent);
 }
 
-/* The `Source` view colours the top of a long file and draws the rest as plain
-   rows (the number and the measurement are in `lib/source-highlight-window.ts`).
-   The strip is the promise: a view that stops colouring in silence is read as a
-   highlighter that broke, which is what a 5946-line file used to look like. */
-.file-source-highlight-note {
-  padding: 5px 12px;
-  border-top: var(--hairline) solid var(--border);
-  border-bottom: var(--hairline) solid var(--border);
-  background: var(--bg-panel);
-  color: var(--text-muted);
-  font-size: var(--fs-micro);
-}
-
 /* A Markdown outline beside the file is a column of the shell, not of the document: it
    wears the file list's plate (`--file-list-bg`), so the two side columns of the panel read
    as one furniture and the document's page (`--editor-bg`) is the surface between them. The
@@ -12952,7 +12939,7 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   height: 16px;
 }
 
-/* The display-mode switch (Source / Preview / Diff / Edit) is a segmented control, not a
+/* The display-mode switch (Preview / Diff / Edit) is a segmented control, not a
    row of chips: square corners, and the row's full height, so the active plate is the
    header's tab and not a rounded box floating inside it.
 
