@@ -24,7 +24,8 @@ test("LAN entry point uses the shared persistent gateway supervisor", () => {
 });
 
 test("LAN public port and private Next port cannot be the same", () => {
-  assert.match(source, /firstInternalPort = Number\(publicPort\) === 30142 \? 30143 : 30142/);
+  assert.match(source, /Number\\(nextPort\\) === Number\\(publicPort\\)/);
+  assert.match(source, /startPort: Number\\(publicPort\\) \\+ 1/);
   assert.match(source, /host: "127\.0\.0\.1"/);
   assert.match(source, /host: HOSTNAME/);
 });
