@@ -126,8 +126,10 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   `autoPausedReason` is the error of the run that paused the task; the page composes the sentence.
 - `task-input.ts` is the only place input is validated. `acknowledgeUnattendedWrites` is required
   when a task is created with, or moved to, a preset that can write.
-- `run-index.ts` maps `sessionId` to its run for `/api/sessions` (rebuilt after any run event, or
-  after 5 s because another process can append runs).
+- `run-index.ts` maps `sessionId` to its run for `/api/sessions`. The rebuild is asked by the events
+  that can change the map (`INVALIDATING`: `run_started`, `run_finished`, `task_changed`) — the skip,
+  attention and preparation frames ride along with the `task_changed` that accompanies them — and
+  after 5 s, because another process can append runs.
 - **The runner seam is per process.** `runtime.ts` (`liveRunnerDeps`) is the web process's; the runtime
   uses `in-process.ts`, which starts the session with `startRpcSession()` in the process that owns the
   sessions, resolves `targetSessionId` through `resolveSessionPath`, and reports the target session's
@@ -343,7 +345,9 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   leaves when the conversation gains a real row.
   A conversation that **has** a row wears the mark on that row: `sendLaterSessionMarks()` answers
   `{ sessionId: { taskId, atMs, paused, count } }` from the chat's own waiting rule (`sendLaterPromptArrived()`
-  over the task's run history, plus the store's live `runDeliveries`, so an arrived prompt marks nothing),
+  over the task's run history, plus the store's live `runDeliveries`; the mark lifts when the delivered
+  prompt settles, and a run in progress — `lastRun.status === "running"`, or no run frame yet with the
+  delivery live in `runDeliveries` — keeps the row's Send Later title across the `run_started` / list-refresh gap),
   `components/SendLaterWaitingContext.tsx` hands that map down the tree (the row sits five layers below the
   sidebar — the same shape as the background-task running mark), and `SessionItem` draws the Scheduled clock
   **between the row's leading glyph and its title**, never in the leading slot: that slot is the row's
@@ -369,7 +373,7 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   that succeeded names the task and plays the completion sound; a failed or timed-out one carries the
   first line of its error and says when it paused the task; a catch-up start is announced; a run waiting on an extension dialog (`run_attention`) asks the user
   to open its session; a run the
-  user stopped by hand (`STOPPED_BY_USER`), skipped slots and ordinary starts are not. `SessionSidebar`'s
+  user stopped by hand (the abort event with `errorCode: "stopped"`), skipped slots and ordinary starts are not. `SessionSidebar`'s
   generic "Finished" notification skips scheduled sessions (by relation, or by `isScheduledRunSession()`
   when the list has not caught up yet), or every run would notify twice. A scheduled session the user
   has open still gets the generic notification when its run ends, in addition to this one.
@@ -380,8 +384,9 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   the tone belongs to a notice this page delivered, and two banners for one finished task is a number the
   reader stops trusting. The claim is taken and marked **before** the event is published, because a claim
   decided after the SSE listeners have run is a claim that arrives too late to be seen.
-  **A Send Later run's session is not a scheduled-run output**: `run-index.ts` skips a run whose task targets that
-  very session, and `hooks/useScheduledTasks.ts` keeps a targeted task's run session out of `scheduledSessionIds`
+  **A Send Later run's session is not a scheduled-run output**: `run-index.ts` skips every run of a task that
+  targets a session **and** every run of a target-less Send Later task — the prompt lands in a conversation the
+  reader opened, never in a task-owned output tree — and `hooks/useScheduledTasks.ts` keeps a targeted task's run session out of `scheduledSessionIds`
   (the list pass deletes as well as adds, because a `run_started` event can name the id before the task list loads).
   Marking the reader's own conversation as a run's output files it under the `scheduled` relation and mutes its
   finished-run notification for as long as the tab is open.
@@ -441,6 +446,28 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   beside a streaming answer. Files: `hooks/useAgentSession.ts` (`handleSendNowTask`), `components/ChatWindow.tsx`
   (the card's `onSendNow` gate), `components/AppShell.tsx`, `components/SessionSidebar.tsx`; pinned by
   `components/ChatWindow.send-later-pending.test.mjs` and the send-now case in `hooks/useAgentSession.test.mjs`.
+- **A timer-started Send Later run plays the same entrance, driven from the scheduler.** The card's ↑ is a
+  page gesture; the timer dispatch has its own presentation event. When the timer admits a Send Later run
+  into an **idle** target conversation, the runner emits `run_preparing` for the target session and waits
+  `SEND_LATER_PRESENTATION_GRACE_MS` (900 ms — the 420 ms entrance plus a frame's round trip and paint;
+  the value is exported, not a literal) before the prompt is admitted. This is presentation only: the
+  scheduler stays the sole sender. `service-runtime.ts` excludes the frame from the announce path (a
+  preparation is not a notice) and publishes it immediately, `runtime-bridge.ts` relays it onto the
+  app-events topic, `hooks/useScheduledTasks.ts` hands it to the hook's listeners, and
+  `hooks/useAgentSession.ts` verifies the page claim, dedupes a replay, re-checks the target association
+  (`targetSessionId`, or the folder gate `readSendLaterDockIds(newSessionCwd).includes(taskId)` —
+  browser-local and capped at `DOCK_PAGE_MAX`, so a folder presentation belongs to the New Session page
+  that created the send), and runs the task through `handleSendNowTask(..., dispatchRun = false)`: the same
+  optimistic row and entrance, never a second dispatch. After the grace the runner re-reads the target:
+  a conversation that started a run in the meantime takes the prompt as a queued follow-up (pi's queue
+  rules), and a run whose deadline passed during the grace ends as a timeout with no dispatch. The frame
+  is never announced; the later `run_started` cleans up the preparation claim and `run_finished` rolls
+  back the optimistic row when the prompt did not arrive. `run_skipped` has no browser consumer of its
+  own — the `task_changed` that accompanies it carries the news. Files: `lib/scheduled-tasks/runner.ts`
+  (grace, busy re-check, deadline), `lib/scheduled-tasks/service-runtime.ts`,
+  `lib/scheduled-tasks/runtime-bridge.ts`, `hooks/useAgentSession.ts` (the `run_preparing` case),
+  `hooks/useScheduledTasks.ts`; pinned by `lib/scheduled-tasks/runner.test.mjs`,
+  `runtime/scheduled-service.test.mjs` and `hooks/useAgentSession.send-later-auto-presentation.test.mjs`.
 - **The fallback clock releases the lease when it stops.** A web scheduler that stops ticking while still
   holding the lease strands the schedule for the whole takeover window (90 s) after the runtime comes
   back, which a user reads as "the task did not fire". `applyRule` stops it with `stopScheduler()`.

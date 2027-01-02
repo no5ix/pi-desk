@@ -5,17 +5,19 @@ import { createServer } from "node:http";
 import { chromium } from "playwright";
 
 /**
- * No project session paints below the sticky Chats row, at any scroll offset.
+ * The Chats section lives in the tree's normal document flow.
  *
- * The Chats header sticks to the tree's bottom and its opaque surface is what
- * project rows slide under. The scroller's `padding-bottom: 12px` sits inside
- * the sticky element's constraint box, so a 26px band left a 12px strip at the
- * bottom of the tree where sliding rows stayed visible — "the Projects session
- * is displayed below the Chats row" (with the picture: the Chats title row and
- * a session row right under it, at the sidebar's bottom edge). The band grew
- * its own 12px strip; this test scrolls to every offset and asserts the paint
- * geometry: the visible part of every project row ends at the band's top, and
- * nothing of it shows below the band's bottom.
+ * The Chats header used to stick to the tree's bottom (e5f590781, "Chats
+ * pinned to the bottom"); 2e65fa9ce ("fix(sidebar): keep Chats section in
+ * normal flow") moved it back: the band follows the Projects content and
+ * scrolls with the rest of the tree, as a sibling of the sections, at its
+ * measured 38px. This test scrolls the overflowing tree to every offset and
+ * asserts the paint geometry of that flow: the band is a static flow child,
+ * no project row ever paints below the band's top edge, the Chats rows sit
+ * under the band, and scrolling to the end brings the band and the Chats
+ * list fully into view. The fitting (short) tree is checked too: the Chats
+ * area follows the Projects block with its 4px margin and the free space of
+ * a tree that fits sits below it, not above it.
  */
 const out = "test-results/sidebar-sticky-chats";
 await mkdir(out, { recursive: true });
@@ -59,43 +61,54 @@ const report = await page.evaluate(async () => {
   const max = scroller.scrollHeight - scroller.clientHeight;
   const offsets = Array.from(new Set([0, Math.round(max / 4), Math.round(max / 2), Math.round(max * 3 / 4), max]));
   const problems = [];
+  const bandPosition = getComputedStyle(band).position;
   for (const top of offsets) {
     scroller.scrollTop = top;
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const s = scroller.getBoundingClientRect();
     const b = band.getBoundingClientRect();
-    // The band covers the tree's bottom edge to the last pixel of the scroller.
-    if (top < max && Math.abs(b.bottom - s.bottom) > 1) {
-      problems.push(`offset ${top}: the band floats ${Math.round(s.bottom - b.bottom)}px above the tree's bottom edge`);
-    }
     for (const row of rows) {
       const r = row.getBoundingClientRect();
       if (r.bottom <= s.top || r.top >= s.bottom) continue;
-      const belowBand = Math.min(r.bottom, s.bottom) - b.bottom;
-      if (belowBand > 1) {
-        problems.push(`offset ${top}: project row "${row.textContent.trim()}" paints ${Math.round(belowBand)}px below the Chats band`);
+      // In normal flow the Projects section precedes the band, so a visible
+      // project row never reaches below the band's top edge.
+      if (r.bottom > b.top + 1) {
+        problems.push(`offset ${top}: project row "${row.textContent.trim()}" paints ${Math.round(r.bottom - b.top)}px below the Chats band's top`);
       }
-      const crossingIntoBand = r.bottom > b.top + 1 && r.top < b.top;
-      const visibleUnderBand = r.top >= b.top && r.top < b.bottom && r.bottom > b.bottom;
-      if (crossingIntoBand && visibleUnderBand) {
-        problems.push(`offset ${top}: project row "${row.textContent.trim()}" straddles the band`);
+    }
+    // The Chats rows keep their place under the band (the section follows it).
+    for (const chat of chats) {
+      const r = chat.getBoundingClientRect();
+      if (r.bottom <= s.top || r.top >= s.bottom) continue;
+      if (r.top < b.bottom - 1) {
+        problems.push(`offset ${top}: chat row "${chat.textContent.trim()}" paints above the band's bottom edge`);
       }
     }
   }
-  // The chats under its header are the section, not the bug: they exist.
+  // The band scrolls with the content: at the tree's end it is fully visible,
+  // and the Chats list below it is fully visible with it.
+  scroller.scrollTop = max;
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const s = scroller.getBoundingClientRect();
+  const b = band.getBoundingClientRect();
+  if (b.top < s.top - 1 || b.bottom > s.bottom + 1) {
+    problems.push("at the end of the tree the band is not fully in view");
+  }
   const chatsVisible = chats.filter((c) => {
     const r = c.getBoundingClientRect();
-    const b2 = band.getBoundingClientRect();
-    return r.top >= b2.bottom - 1 && r.bottom <= scroller.getBoundingClientRect().bottom + 1;
+    return r.top >= s.top - 1 && r.bottom <= s.bottom + 1;
   }).length;
-  return { max, offsets, problems, chatsVisible, bandHeight: Math.round(band.getBoundingClientRect().height) };
+  return { max, offsets, problems, bandPosition, chatsVisible, chatCount: chats.length, bandHeight: Math.round(b.height) };
 });
 
 assert.ok(report.max > 300, `the fixture scrolls (${report.max}px)`);
-assert.equal(report.bandHeight, 38, "the sticky band carries the 12px strip below the 26px label row");
-assert.deepEqual(report.problems, [], "no project session paints below the sticky Chats row at any scroll offset");
+assert.equal(report.bandPosition, "static",
+  "the Chats band is a normal-flow child (2e65fa9ce): it follows the Projects content and scrolls with the tree");
+assert.equal(report.bandHeight, 38, "the band carries the 12px strip below the 26px label row");
+assert.deepEqual(report.problems, [], "no row paints out of the section order at any scroll offset");
+assert.equal(report.chatsVisible, report.chatCount, "scrolling to the end brings every Chats row fully into view");
 
-// --- the tree FITS: the Chats area is the tree's bottom area, not a floating row ---
+// --- the tree FITS: the Chats area follows the Projects block in flow ---
 await page.goto(base + "/?short=1");
 await page.waitForSelector(".sidebar-chats-header");
 const fit = await page.evaluate(() => {
@@ -112,10 +125,10 @@ const fit = await page.evaluate(() => {
   };
 });
 assert.equal(fit.scrollable, false, "the short fixture fits the tree (no scrolling)");
-assert.ok(fit.listBottom >= fit.treeBottom - 14 && fit.listBottom <= fit.treeBottom - 10,
-  `the Chats rows end at the tree's bottom edge (list ${Math.round(fit.listBottom)}, tree ${Math.round(fit.treeBottom)})`);
-assert.ok(fit.bandTop - fit.projectsBottom > 40,
-  `the free space sits ABOVE the Chats area, not below it (gap ${Math.round(fit.bandTop - fit.projectsBottom)}px)`);
+assert.ok(Math.abs(fit.bandTop - fit.projectsBottom - 4) < 1.5,
+  `the Chats band follows the Projects block with its 4px margin, in flow (gap ${Math.round(fit.bandTop - fit.projectsBottom)}px)`);
+assert.ok(fit.treeBottom - fit.listBottom > 40,
+  "normal flow leaves the free space of a fitting tree below the Chats rows, not above them");
 
 await browser.close();
 server.close();

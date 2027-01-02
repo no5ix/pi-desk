@@ -264,7 +264,7 @@ export async function refreshScheduledTasks(): Promise<void> {
       liveRunning: state.runningTaskIds,
       serverRunning: runningTaskIdsFromList(data.tasks),
     });
-    const runDeliveries = snapshotDeliveries();
+    const deliverySnapshot = snapshotDeliveries();
     // The runtime's scheduler beats frames on its own cycle, and every frame refetches
     // the list. When the answer is the same, the state must stay the same object too:
     // a fresh identity per beat re-renders every subscriber — the chat page, the
@@ -275,7 +275,7 @@ export async function refreshScheduledTasks(): Promise<void> {
       state.error === null &&
       sameJson(state.tasks, data.tasks) &&
       setIdsEqual(state.runningTaskIds, runningTaskIds) &&
-      deliveriesEqual(state.runDeliveries, runDeliveries) &&
+      deliveriesEqual(state.runDeliveries, deliverySnapshot) &&
       state.schedulerOwner === data.scheduler.owner &&
       sameJson(state.schedulerOwnerInfo, data.scheduler.ownerInfo) &&
       state.schedulerOwnerKind === (data.scheduler.ownerKind ?? null) &&
@@ -292,7 +292,7 @@ export async function refreshScheduledTasks(): Promise<void> {
       schedulerOwnerInfo: data.scheduler.ownerInfo,
       schedulerOwnerKind: data.scheduler.ownerKind ?? null,
       schedulerOwnerReason: data.scheduler.reason ?? null,
-      runDeliveries,
+      runDeliveries: deliverySnapshot,
     });
   } catch (error) {
     if (id !== loadId) return;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
 import { invalidateProjectBranch } from "@/hooks/useProjectBranch";
 import { buildBranchTree, ancestorGroupPrefixes, defaultCollapsedGroups, flattenBranchTree, type BranchListItem, type BranchRow } from "@/lib/branch-tree";
@@ -2009,7 +2010,17 @@ export function BranchSidebar({
         ) : null}
       </div>
 
-      {menu ? <GitMenu menu={menu} onDone={close} /> : null}
+      {/* The menu is a body-level popover: its box (220px+) is wider than this
+          column, and as a DOM child of the sidebar it grew the tree's scroll width
+          to the menu's right edge — the open animation's `focus()` then auto-scrolled
+          the tree, the anchor moved, and the menu's own scroll rule closed it (the
+          right-click on a branch row opened nothing). `anchorTo` returns viewport
+          coordinates, which is exactly what a body-anchored absolute box wants, and
+          with no scrollable ancestor the focus can no longer move the anchor.
+          Same shape as the repository menu's portal (GitPanel.tsx). */}
+      {menu && typeof document !== "undefined"
+        ? createPortal(<GitMenu menu={menu} onDone={close} />, document.body)
+        : null}
 
       {dialog ? (
         <GitDialog

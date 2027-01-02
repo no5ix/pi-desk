@@ -28,7 +28,7 @@ test("new-session startup adopts server state only while explicit overrides are 
 
   assert.match(
     ensureSource,
-    /result\.model && newSessionModelOverrideRef\.current === selectedModel/,
+    /result\.model\s*&&\s*newSessionModelOverrideRef\.current === selectedModelOverride/, 
   );
   assert.match(ensureSource, /setPendingModel\(result\.model\)/);
   assert.match(ensureSource, /setNewSessionDefaultModel\(result\.model\)/);

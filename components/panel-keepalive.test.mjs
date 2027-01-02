@@ -110,8 +110,10 @@ test("the file list is mounted for its folder, and hides with its toggle", () =>
     "and the column's resize handle hides with it");
   assert.match(block, /data-fold=\{fileTreeFoldPhase === "entering" \? "opening" : fileTreeFoldPhase === "leaving" \? "closing" : undefined\}/,
     "between the two states the column carries the fold state the transition runs on");
-  assert.match(block, /applyPanelWidthFold\(element, \{[\s\S]*?closed: fileTreeFoldPhase === "leaving",[\s\S]*?animateOpen: fileTreeFoldPhase === "entering",[\s\S]*?\}\);/,
-    "the width is measured in pixels by the fold engine, from the element's ref");
+  // The slide is driven from a layout effect on the kept-mounted element (e5f590781), not from
+  // JSX: the element ref is the measured box, and the phase is snapshotted for the animation.
+  assert.match(appShell, /const element = fileTreePanelRef\.current;[\s\S]*?applyPanelWidthFold\(element, \{[\s\S]*?closed: phase === "leaving",[\s\S]*?animateOpen: phase === "entering",[\s\S]*?\}\);[\s\S]*?\}, \[fileTreeFoldPhase\]\);/,
+    "the width is measured in pixels by the fold engine, from the element's ref, with the fold phase snapshotted so a settled animation never acts on a newer phase");
   assert.match(appShell, /useState<"open" \| "entering" \| "leaving" \| "closed">\("closed"\)/,
     "the closed phase is the only one that hides the column; the element stays mounted across toggles");
   assert.match(appShell, /active=\{rightPanelOpen && fileTreeShown\}/,

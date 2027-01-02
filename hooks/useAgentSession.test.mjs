@@ -1269,8 +1269,8 @@ test("Send now on a folder-targeted task: the row is the click's answer, the run
     "the prompt lands as the conversation's own row with Sending prompt... before any session work");
   assert.ok(sessionIndex < promoteIndex && promoteIndex < updateIndex && updateIndex < waitingIndex && waitingIndex < runIndex,
     "open, promote, retarget, then Waiting for model... at the run boundary - the ordinary send's order");
-  assert.match(sendNowSource, /catch \(error\) \{[\s\S]*?settleInFlight\(\);\s*takeBackRow\(\);/,
-    "a failed send takes the row back and the card returns with the task");
+  assert.match(sendNowSource, /catch \(error\) \{[\s\S]*?settleInFlight\(\);[\s\S]*?if \(!pageMoved && !currentPageMoved\) takeBackRow\(\);[\s\S]*?throw error;/,
+    "a failed send takes the row back (only while this page still owns it) and the card returns with the task");
   // The merge rule: the page's row and the run's entry are the same words.
   assert.match(source, /const deliveredText = userPromptTextOf\(delivered\)\.trim\(\);/,
     "a delivered user entry matches the optimistic Send-now row by its words");

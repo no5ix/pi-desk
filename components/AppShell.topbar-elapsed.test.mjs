@@ -29,8 +29,8 @@ test("the clock chip sits after the branch, in the project row", () => {
   const branchAt = row.indexOf("<TopbarBranchChip");
   assert.ok(projectAt > 0 && branchAt > 0, "the project and the branch render in the same row");
   assert.ok(projectAt < branchAt, "[folder] project, then [branch] branch, then the clock");
-  assert.match(appShell, /\{showChat && !pageOpen && selectedSession !== null && runningSessionIds\.has\(selectedSession\.id\)\s*&&\s*<TopbarElapsed since=\{lastPromptAt\} \/>/,
-    "a page (Tasks, Calendar, Artifacts) has no conversation, and a session whose task has ended has no running clock: a count that outlives its run is a reading of the wall");
+  assert.match(appShell, /\{showChat && !pageOpen && selectedSession !== null\s*&& \(runningSessionIds\.has\(selectedSession\.id\) \|\| sendNowRunningId === selectedSession\.id\)\s*&&\s*<TopbarElapsed since=\{lastPromptAt\} \/>/,
+    "a page (Tasks, Calendar, Artifacts) has no conversation, and a session whose task has ended has no running clock: a count that outlives its run is a reading of the wall (the Send-now overlay counts as running)");
 });
 
 test("the value comes from the chat, and a session switch clears it", () => {

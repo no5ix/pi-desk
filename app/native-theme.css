@@ -23418,7 +23418,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   transition: none;
 }
 .git-side-column {
+  /* `clip`, not `hidden`: the children are pinned to the full track width (the curtain
+     rule), which is 1px wider than the content box past the divider, and a `hidden`
+     container is a scroll container — a scrollable 1px the row menus and the tooling
+     can land on. `clip` paints the same curtain and never scrolls; engines without
+     `clip` keep `hidden` (the line above the second declaration). */
   overflow: hidden;
+  overflow: clip;
 }
 .git-side-column > * {
   width: var(--git-side-width, auto);
@@ -24086,7 +24092,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
      overflows and nothing is clipped at the padding edge. The badge keeps its 8px inset
      (`--git-list-gutter` of padding over the gutter it now covers) — only the paint
      grows. Where a thumb is drawn it rides over the plate, as it does in a native list. */
-  width: calc(100% + var(--git-list-gutter));
+  /* The box stays at the list's width: Chromium counts a scrolled child's border box
+     into scrollable overflow, so the old `100% + gutter` width made the tree a 8px-wide
+     scroll container — and opening a row menu whose `focus()` revealed itself scrolled
+     the tree, and the menu's anchor-moved rule closed it. The negative margin keeps the
+     layout box at list width; the box at 100% paints across the reserved gutter, and the
+     column's clip contains it at the divider. */
+  width: 100%;
   margin-right: calc(var(--git-list-gutter) * -1);
   padding: 3px calc(8px + var(--git-list-gutter)) 3px 8px;
   border: 0;

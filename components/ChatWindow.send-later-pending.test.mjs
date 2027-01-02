@@ -132,7 +132,7 @@ test("send now plays the ordinary send's animations and marks the sidebar at the
     "the send-now row carries the ordinary send's prompt entrance");
   assert.match(hookSource, /const handleSendNowTask = useCallback[\s\S]*?await entranceDone\.catch\(\(\) => null\);[\s\S]*?beginRunTiming\(\);[\s\S]*?setAgentPhase\(\{ kind: "waiting_model" \}\);/,
     "the run's timing and 'Waiting for model...' begin after the entrance settles, while a switch cancellation is handled explicitly");
-  assert.match(hookSource, /onSendNowRunningChange\?\.\(task\.targetSessionId \?\? null\)/,
+  assert.match(hookSource, /const localTarget = targetSessionId != null[\s\S]*?if \(localTarget\) onSendNowRunningChange\?\.\(targetSessionId\);/,
     "the sidebar's optimistic running mark is asked for at the click on a row targeting this conversation");
 
   // The mark's route through the shell: AppShell owns it, the sidebar overlays it onto the

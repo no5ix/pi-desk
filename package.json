@@ -157,7 +157,7 @@
     "sucrase": "3.35.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^5",
-    "ws": "8.22.0"
+    "ws": "8.23.4"
   },
   "overrides": {
     "katex": "$katex",

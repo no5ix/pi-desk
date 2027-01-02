@@ -414,7 +414,9 @@ async function panel(label, { width, height, touch, theme = "light" }) {
     assert.ok(chipRow?.sameRow, `${label}: the branch chip is on the Commits row (${JSON.stringify(chipRow)})`);
 
     // ─── the filter row, and the date a commit is read by ───
-    await page.locator("#git-panel .git-log-panel .git-panel-section-header .git-icon-button").first().click();
+    // The Commits head gained its branches-fold glyph (4dc1086c6) ahead of the filter,
+    // so `first()` is no longer the filter button; name the control the step presses.
+    await page.locator('#git-panel .git-log-panel .git-panel-section-header .git-icon-button[aria-label="Filter the commits"]').click();
     await page.waitForSelector("#git-panel .git-filter-row", { timeout: 5_000 });
     const filterGap = await page.evaluate(() => {
       const row = document.querySelector("#git-panel .git-filter-row");

@@ -8,6 +8,15 @@ import { errorMessage } from "../errors.ts";
 /** Custom session entry that marks a session as the output of a scheduled run. */
 export const SCHEDULED_RUN_ENTRY_TYPE = "pi-web:scheduled-run";
 
+/**
+ * The head start a timer-dispatched Send Later run gives the browser between the
+ * `run_preparing` frame and the prompt admission, so a connected page can play the
+ * Send Now entrance before the transcript starts filling. It covers the entrance
+ * itself (`prompt-entrance.ts` measures 420 ms) plus a frame round trip and paint;
+ * with no page connected the unattended run proceeds after this bounded grace.
+ */
+export const SEND_LATER_PRESENTATION_GRACE_MS = 900;
+
 /** What the runner needs from an AgentSessionWrapper; tests substitute a stub. */
 export interface RunnerSession {
   send(command: Record<string, unknown>): Promise<unknown>;
@@ -376,7 +385,7 @@ export async function executeRun(
     // proceeds normally after this bounded grace period.
     if (isSendLaterTask(task) && info.trigger !== "manual" && !targetBusy) {
       onPromptPreparing?.(sessionId);
-      await new Promise<void>((resolve) => setTimeout(resolve, 900));
+      await new Promise<void>((resolve) => setTimeout(resolve, SEND_LATER_PRESENTATION_GRACE_MS));
       // The target may have become busy while the browser played the entrance. Re-read the
       // session state at the dispatch boundary so this prompt queues as a follow-up instead
       // of racing the reader's newly started run and being rejected.

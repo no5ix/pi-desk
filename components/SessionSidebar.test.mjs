@@ -311,8 +311,8 @@ test("chats can be pinned and archived, ordered by recency with no date groups",
   // a task is running in leads with the running rows instead of sitting in the recency band.
   assert.match(
     source,
-    /const liveSessionIds = useMemo\(\s*\(\) => runningConversationIds\(runningSessionIds, backgroundTasksRunningBySession\),\s*\[runningSessionIds, backgroundTasksRunningBySession\],\s*\);/,
-    "the tier set is the running feed plus the background tasks' running feed",
+    /const liveSessionIds = useMemo\(\s*\(\) => runningConversationIds\(displayRunningSessionIds, backgroundTasksRunningBySession\),\s*\[displayRunningSessionIds, backgroundTasksRunningBySession\],\s*\);/,
+    "the tier set is the running feed (with the Send-now overlay) plus the background tasks' running feed",
   );
   assert.match(source, /groupByProject\(projectSessions, \{ runningIds: liveSessionIds, unreadIds: unreadSessionIds \}\)/,
     "a project's rows and its running chip read the same live set");

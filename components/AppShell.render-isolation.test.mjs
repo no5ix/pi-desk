@@ -40,7 +40,7 @@ test("the scheduled store keeps one state object when a beat changed nothing", (
   assert.match(store, /function deliveriesEqual\(/);
   assert.match(
     store,
-    /state\.loaded &&\n\s*state\.error === null &&\n\s*sameJson\(state\.tasks, data\.tasks\) &&\n\s*setIdsEqual\(state\.runningTaskIds, runningTaskIds\) &&\n\s*deliveriesEqual\(state\.runDeliveries, runDeliveries\) &&/,
+    /state\.loaded &&\n\s*state\.error === null &&\n\s*sameJson\(state\.tasks, data\.tasks\) &&\n\s*setIdsEqual\(state\.runningTaskIds, runningTaskIds\) &&\n\s*deliveriesEqual\(state\.runDeliveries, deliverySnapshot\) &&/,
   );
 });
 
