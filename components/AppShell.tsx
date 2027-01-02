@@ -119,7 +119,7 @@ import { openGitHubBlamePage } from "./git/git-api";
 import { ChatConfirmDialog } from "./ChatConfirmDialog";
 import { RenameFileDialog } from "./RenameFileDialog";
 import { isPathInside } from "@/lib/file-links";
-import { buildAtMentionText, buildFileAtMentionsText, buildFileLineMentionText } from "@/lib/file-fuzzy";
+import { buildAtMentionText, buildFileAtMentionsText } from "@/lib/file-fuzzy";
 import { PRODUCT_NAME } from "@/lib/branding";
 import { isImeComposing } from "@/lib/ime";
 import {
@@ -1478,11 +1478,6 @@ export function AppShell() {
   }, [desktopMode]);
 
   const { state: connectionState, retry: retryConnection } = useDesktopConnection(desktopMode);
-
-  const handleFileLineMention = useCallback((relativePath: string, startLine: number, endLine: number) => {
-    chatInputRef.current?.insertText(buildFileLineMentionText(relativePath, startLine, endLine));
-    if (isMobile) setSidebarOpen(false);
-  }, [isMobile]);
 
   const initialSessionId = initialNavigation.sessionId;
   const [activeCwd, setActiveCwd] = useState<string | null>(null);
@@ -4166,7 +4161,6 @@ export function AppShell() {
             editorTab.viewerRevision ?? 0,
             viewerState,
           )}
-          onMentionLines={rightPanelOpen && !isChatWorkspaceActive ? handleFileLineMention : undefined}
           onAtMention={isChatWorkspaceActive ? undefined : handleAtMention}
           onOpenFile={(filePath, page) => handleOpenFile(
             filePath,
