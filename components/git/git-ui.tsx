@@ -160,7 +160,7 @@ export function useGitMenu() {
   return { menu, open, openAtPointer, close };
 }
 
-export function GitMenu({ menu, onDone }: { menu: GitMenuState; onDone: () => void }) {
+export function GitMenu({ menu, onDone, layer = "panel" }: { menu: GitMenuState; onDone: () => void; layer?: "panel" | "page" }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [focused, setFocused] = useState(0);
   const actionable = menu.items.filter((item) => !item.separator);
@@ -191,7 +191,7 @@ export function GitMenu({ menu, onDone }: { menu: GitMenuState; onDone: () => vo
   return (
     <div
       ref={hostRef}
-      className="native-popover app-menu git-menu"
+      className={`native-popover app-menu git-menu${layer === "page" ? " git-menu--page" : ""}`}
       role="menu"
       style={{ top: menu.position.top, left: menu.position.left, maxHeight: MENU_MAX_HEIGHT }}
       onKeyDown={(event) => {

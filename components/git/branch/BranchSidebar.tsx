@@ -2017,9 +2017,11 @@ export function BranchSidebar({
           right-click on a branch row opened nothing). `anchorTo` returns viewport
           coordinates, which is exactly what a body-anchored absolute box wants, and
           with no scrollable ancestor the focus can no longer move the anchor.
-          Same shape as the repository menu's portal (GitPanel.tsx). */}
+          Same shape as the repository menu's portal (GitPanel.tsx). A body-anchored menu is a
+          sibling of the panel columns, so it wears the page's popover layer: on the in-panel 70 it
+          painted under the panel that opened it (the branch row's ⋮ opened nothing). */}
       {menu && typeof document !== "undefined"
-        ? createPortal(<GitMenu menu={menu} onDone={close} />, document.body)
+        ? createPortal(<GitMenu menu={menu} onDone={close} layer="page" />, document.body)
         : null}
 
       {dialog ? (

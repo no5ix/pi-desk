@@ -24325,13 +24325,22 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 
 /* a context menu: the application's menu surface, given the panel's width.
    These two are drawn **inside** the Git panel, so 70 orders them against their own
-   panel's siblings and nothing more. */
+   panel's siblings and nothing more. The branch panel's row menu portals to the page and
+   carries `.git-menu--page` below. */
 .git-menu,
 .file-tree-menu {
   position: fixed;
   z-index: 70;
   width: 244px;
   overflow-y: auto;
+}
+
+/* The branch panel's row menu is portalled to `document.body` (BranchSidebar.tsx): a body-level
+   sibling of the panel columns, where the panel's interior 70 is less than the right panel's 100
+   and the sidebar's 200 — the menu painted under the very panel that opened it and every row was
+   unreachable. The page's popover layer, the one the repository menu's portal wears. */
+.git-menu.git-menu--page {
+  z-index: var(--z-popover);
 }
 /* The anchored menus (the tab bar's `+`, the file list's `Open Project/Folder`) are
    portalled to `document.body`, so they are siblings of the panel columns and share the

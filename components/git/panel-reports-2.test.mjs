@@ -296,3 +296,23 @@ await test("10. the side column is as wide as its widest head row, and no press 
   assert.match(css, /\.git-commit-panel \.git-panel-section-header \{\s*\n\s*padding-inline: 0;\s*\n\}/,
     "the full-bleed strip is the exception to the edge air — a band that closes its row, not presses that need clearance");
 });
+
+await test("11. the branch row's menu is a page-level portal, and it wears the page's popover layer", () => {
+  // The branch panel portalles its row menu to `document.body` (the tree no longer grows
+  // its scroll width to the menu's box, and the open animation's focus cannot scroll the
+  // anchor away). That makes the menu a body-level sibling of the panel columns, where
+  // the Git panel's interior `z-index: 70` is LESS than the right panel's 100 and the
+  // sidebar's 200: the menu painted under the very panel that opened it, and the branch
+  // row's ⋮ opened nothing, on every device (2027-01, the nightly portal change). The
+  // `.git-menu--page` layer is the `.app-popover-menu` / `.git-repo-menu` precedent.
+  assert.match(branchSidebar, /createPortal\(<GitMenu menu=\{menu\} onDone=\{close\} layer="page" \/\>, document\.body\)/,
+    "the branch panel portalles its row menu to the page with the page layer named");
+  assert.match(gitUi, /layer = "panel"/,
+    "GitMenu defaults to the in-panel layer, so the commit, log and detail menus keep 70");
+  assert.match(gitUi, /git-menu\$\{layer === "page" \? " git-menu--page" : ""\}/,
+    "the page layer rides the host's class, and nothing else changes the box");
+  assert.match(css, /\.git-menu\.git-menu--page \{\s*\n\s*z-index: var\(--z-popover\);/,
+    "the portalled menu wears the app's popover layer, above the panel's 100 and the sidebar's 200");
+  assert.match(css, /\.git-menu,\s*\n\.file-tree-menu \{[\s\S]*?z-index: 70;/,
+    "the in-panel menus keep the panel-interior 70, ordered against their own panel's siblings");
+});
