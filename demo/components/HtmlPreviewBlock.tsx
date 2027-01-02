@@ -25,9 +25,9 @@ interface HtmlPreviewBlockProps {
   lang: string;
   kind: HtmlPreviewKind;
   isStreaming?: boolean;
-  /** An artifact action shown beside the preview/source toggle. */
+  /** An artifact action shown beside the preview action. */
   headerAction?: ReactNode;
-  /** React fences start as source: a snippet should not run until asked. */
+  /** React fences require an explicit Preview action before they run. */
   defaultPreview?: boolean;
 }
 
@@ -56,20 +56,20 @@ const KIND_MIME: Record<HtmlPreviewKind, string> = {
 };
 
 /**
- * A complete ```html document or ```svg image rendered in place, with a
- * Source toggle like MermaidBlock. While the message streams it stays source:
- * re-mounting the frame on every chunk would re-run the page's scripts.
+ * A complete HTML document or SVG image rendered in place. Safe content previews
+ * automatically; active content from history stays as code until the reader explicitly
+ * asks to preview it. A running preview is mounted only after streaming ends.
  */
 export function HtmlPreviewBlock({ code, lang, kind, isStreaming, defaultPreview = true, headerAction }: HtmlPreviewBlockProps) {
   const { t } = useI18n();
-  const [showPreview, setShowPreview] = useState(() => (
+  const [previewEnabled, setPreviewEnabled] = useState(() => (
     defaultPreview && (Boolean(isStreaming) || !htmlPreviewHasActiveContent(code) || wasStreamedHere(code))
   ));
   if (isStreaming) rememberStreamed(code);
   const [fullscreen, setFullscreen] = useState(false);
   const [height, setHeight] = useState(HTML_PREVIEW_DEFAULT_HEIGHT);
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const previewVisible = showPreview && !isStreaming;
+  const previewVisible = previewEnabled && !isStreaming;
   const options = useHtmlPreviewOptions();
   const runtimeState = usePreviewRuntime(kind === "react" && previewVisible);
   // React documents inline the bundled runtime, so they wait until it loaded.
@@ -89,17 +89,17 @@ export function HtmlPreviewBlock({ code, lang, kind, isStreaming, defaultPreview
   }, previewVisible && !fullscreen);
 
   const previewLabel = kind === "svg" ? t("i18n.previewSvg") : kind === "react" ? t("i18n.previewReact") : t("i18n.previewHtml");
-  const previewButton = (
+  const previewButton = !previewVisible ? (
     <button
       type="button"
-      onClick={() => setShowPreview((v) => !v)}
-      disabled={isStreaming}
-      title={isStreaming ? t("i18n.previewAfterStreaming") : (previewVisible ? t("i18n.source") : previewLabel)}
-      className={["markdown-code-action", previewVisible ? "is-active" : ""].filter(Boolean).join(" ")}
+      onClick={() => setPreviewEnabled(true)}
+      disabled={Boolean(isStreaming)}
+      title={isStreaming ? t("i18n.previewAfterStreaming") : previewLabel}
+      className="markdown-code-action"
     >
-      {previewVisible ? t("i18n.source") : t("i18n.preview")}
+      {t("i18n.preview")}
     </button>
-  );
+  ) : null;
 
   if (!previewVisible) {
     return <CodeBlock code={code} lang={lang} headerAction={previewButton} isStreaming={isStreaming} />;
@@ -147,7 +147,6 @@ export function HtmlPreviewBlock({ code, lang, kind, isStreaming, defaultPreview
           >
             {t("i18n.fullscreen")}
           </button>
-          {previewButton}
         </div>
       </div>
       {!srcDoc ? (
