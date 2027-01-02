@@ -12924,7 +12924,9 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
 }
 
 /* The File Mode wrapper is flush with the header and closes its trailing edge. */
-.file-viewer-toolbar .file-viewer-mode-switch {
+ .file-viewer-toolbar .file-viewer-mode-switch {
+  --tab-plate: color-mix(in srgb, var(--text) var(--tab-plate-strength), transparent);
+  --tab-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-hover), transparent);
   height: calc(var(--panel-header-h) - var(--hairline));
   min-height: 0;
   flex: 0 0 auto;
@@ -12956,6 +12958,21 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
    screen were split in two: `@`, wrap, then dot, outline, Download, then the File Mode
    menu. It closes the row, so the controls read left to right: dot, mention, wrap, outline,
    Download, then File Mode. */
+/* The demo viewer still uses a compact Preview/Diff segmented pair. The main
+   viewer's File Mode button has no aria-pressed state and overrides these plates. */
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button[aria-pressed="true"] {
+  background: var(--tab-plate);
+  color: var(--accent);
+  box-shadow: none;
+  font-weight: var(--fw-regular);
+}
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:not([aria-pressed="true"]) {
+  background: var(--tab-plate);
+}
+.file-viewer-toolbar .file-viewer-mode-switch > .file-viewer-mode-button:hover:not(:disabled) {
+  background: var(--tab-plate-hover);
+}
+
 .file-viewer-toolbar .file-viewer-actions,
 .artifact-panel-toolbar .file-viewer-actions {
   height: var(--panel-header-control-h);
