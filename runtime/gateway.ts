@@ -489,7 +489,7 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
     response.end(JSON.stringify(code ? { error: message, code } : { error: message }));
   };
 
-  let closeGateway: () => Promise<void>;
+  let closeGateway: () => Promise<void> = async () => {};
   const server = createServer((request, response) => {
     if (!authorized(request)) {
       sendError(response, 403, "Remote access is not authorized");
