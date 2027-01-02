@@ -160,7 +160,9 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
       reverseSign: [false, false, false],
     });
     const onWheelGesture = (state: WheelEventState) => {
-      if (state.isStart) wheelGestureRef.current = { fired: false };
+      // A fresh physical input can interrupt the previous gesture's momentum.
+      // wheel-gestures reports that boundary as isMomentumCancel, not isStart.
+      if (state.isStart || state.isMomentumCancel) wheelGestureRef.current = { fired: false };
       const gesture = wheelGestureRef.current;
       const [movementX, movementY] = state.axisMovement;
 
@@ -168,7 +170,7 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
         !gesture.fired
         && Math.abs(movementX) >= WHEEL_STEP_PX
         && Math.abs(movementX) > Math.abs(movementY)
-        && (state.isStart || state.isMomentum || state.isEnding)
+        && (state.isStart || state.isMomentumCancel || state.isMomentum || state.isEnding)
       ) {
         gesture.fired = true;
         requestWheelStep(movementX > 0 ? 1 : -1);
