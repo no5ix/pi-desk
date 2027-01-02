@@ -160,7 +160,10 @@ async function resolveServerPort({
 } = {}) {
   const envPort = asPort(env.PI_WEB_PORT) ?? asPort(env.PORT);
   const requested = explicitPort !== undefined ? asPort(String(explicitPort)) ?? String(explicitPort) : envPort;
-  const firstPort = Number(normalizePort(startPort));
+  const fallbackStartPort = Number.isInteger(Number(startPort))
+    && Number(startPort) >= 0 && Number(startPort) <= MAX_PORT
+    ? Number(startPort)
+    : DEFAULT_PORT;
 
   if (requested !== undefined && requested !== null) {
     const port = normalizePort(requested);
@@ -168,12 +171,13 @@ async function resolveServerPort({
     if (!(await canListen(port, host))) {
       throw new Error(
         `Port ${port} is already in use. `
-        + `Start on another with --port/-p, PI_WEB_PORT, or with no port at all to take the first free port from ${firstPort}.`,
+        + `Start on another with --port/-p, PI_WEB_PORT, or with no port at all to take the first free port from ${fallbackStartPort}.`,
       );
     }
     return port;
   }
 
+  const firstPort = Number(normalizePort(startPort));
   if (firstPort === 0) return reserveEphemeralPort(host);
   const candidates = getPortCandidates(firstPort);
   for (const candidate of candidates) {
