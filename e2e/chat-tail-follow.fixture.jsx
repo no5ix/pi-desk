@@ -76,7 +76,11 @@ function Fixture() {
     window.addEventListener("fixture-switch-session", onFixtureSwitch);
     spacer.style.height = `${Math.ceil(composer.getBoundingClientRect().height + 28)}px`;
     requestAnimationFrame(syncTail);
+    // The browser test must not dispatch resize events until every observer and
+    // listener is installed; React effects otherwise leave a small startup race.
+    window.__fixture.ready = true;
     return () => {
+      window.__fixture.ready = false;
       disposed = true;
       mountedRef.current = false;
       schedulerRef.current.cancel();
