@@ -225,7 +225,12 @@ test("an occupied requested port fails with the fix, not a stack", async (t) => 
 test("npm run dev:lan and start:lan take the requested port, and start keeps the keep-alive window", async (t) => {
   const dir = await makeCheckout();
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const env = { ...process.env, PI_WEB_ALLOW_UNAUTHENTICATED: "1" };
+  const env = {
+    ...process.env,
+    PI_WEB_ALLOW_UNAUTHENTICATED: "1",
+    PI_WEB_GATEWAY_PORT: "30141",
+    PI_WEB_GATEWAY_NEXT_PORT: "30142",
+  };
 
   const dev = spawnSync(process.execPath, ["scripts/lan-server.mjs", "dev", "-p", "30169"], {
     cwd: dir, encoding: "utf8", timeout: 30_000, env,
@@ -250,7 +255,12 @@ test("npm run dev:lan and start:lan take the requested port, and start keeps the
 test("LAN mode defaults beyond both gateway ports", async (t) => {
   const dir = await makeCheckout();
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const env = { ...process.env, PI_WEB_ALLOW_UNAUTHENTICATED: "1" };
+  const env = {
+    ...process.env,
+    PI_WEB_ALLOW_UNAUTHENTICATED: "1",
+    PI_WEB_GATEWAY_PORT: "30141",
+    PI_WEB_GATEWAY_NEXT_PORT: "30142",
+  };
   for (const key of Object.keys(env)) {
     if (key.toLowerCase().startsWith("npm_config_")) delete env[key];
   }
