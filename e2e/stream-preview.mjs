@@ -63,14 +63,15 @@ try {
   assert.equal(await page.locator("iframe").count(), 1, "one frame while it streams");
   results.push("streams in place");
 
-  // The user can still read the source while it streams.
-  const toggle = page.locator(".markdown-code-action", { hasText: /^(Source|Preview)$/ });
-  assert.equal(await toggle.isDisabled(), false);
-  await toggle.click();
-  assert.equal(await page.locator("iframe").count(), 0, "source view while streaming");
-  await toggle.click();
-  await page.locator('iframe[aria-busy="true"]').waitFor({ timeout: 5000 });
-  results.push("source toggle while streaming");
+  // Source mode is gone: the streamed frame stays visible and no view toggle
+  // can replace it with a code-only view.
+  assert.equal(await page.locator("iframe").count(), 1, "the streamed frame remains mounted");
+  assert.equal(
+    await page.locator(".markdown-code-action").filter({ hasText: /^(Source|Preview)$/ }).count(),
+    0,
+    "streamable content has no view toggle",
+  );
+  results.push("streamed preview has no view toggle");
 
   // 2. Finished: the normal preview replaces it and runs the page as written.
   await set(artifact(head + middle + tail, true), false);
@@ -84,8 +85,11 @@ try {
   // 3. A page that needs an external stylesheet is not streamed as a bare page.
   await set(artifact('<!DOCTYPE html><html><head><script src="https://cdn.tailwindcss.com"></script></head><body><div class="p-4">x</div>', false), true);
   await delay(300);
-  assert.equal(await page.locator("iframe").count(), 0, "Tailwind CDN pages stay source while streaming");
-  results.push("external styles stay source");
+  assert.equal(await page.locator("iframe").count(), 0, "Tailwind CDN pages stay code while streaming");
+  const deferredPreview = page.locator(".markdown-code-action", { hasText: /^Preview$/ });
+  assert.equal(await deferredPreview.count(), 1, "non-streamable content keeps a Preview action");
+  assert.equal(await deferredPreview.isDisabled(), true, "Preview waits until streaming ends");
+  results.push("external styles stay code until streaming ends");
 
   assert.deepEqual(errors, []);
   console.log(`stream preview e2e: ${results.join("; ")}`);
