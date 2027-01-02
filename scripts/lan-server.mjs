@@ -1,7 +1,6 @@
 // `npm run dev:lan` / `npm run start:lan`: next on 0.0.0.0, with PI_WEB_HOSTNAME set so the
 // server knows it is exposed (it switches off what must stay on this computer, such as a
 // chat reading the user's files). Setting it from a script keeps it working on Windows.
-import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
