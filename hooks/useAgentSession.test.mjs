@@ -1227,14 +1227,15 @@ test("Send Later opens a new session before moving its prompt into the dock", ()
   );
   const reserveIndex = sendLaterSource.indexOf("targetSessionId = await targetSessionPromise;");
   const promoteIndex = sendLaterSource.indexOf("promoteNewSession(targetSessionId, 0, message);");
+  const transitionFrameIndex = sendLaterSource.indexOf("requestAnimationFrame(() => resolve())", promoteIndex);
   const entranceIndex = sendLaterSource.indexOf("armPromptEntrance(optimisticKey)");
   const optimisticIndex = sendLaterSource.indexOf("setSendLaterOptimistic({");
   const createIndex = sendLaterSource.indexOf("const createdTask = await createSendLaterTask");
   const retireIndex = sendLaterSource.indexOf("setSendLaterOptimistic(null);\n      void refreshScheduledTasks()");
 
-  assert.ok(reserveIndex >= 0 && reserveIndex < promoteIndex && promoteIndex < entranceIndex
-    && entranceIndex < optimisticIndex && optimisticIndex < createIndex,
-  "reserve and promote the new session first, then animate the Send Later prompt into its dock row, then create the task");
+  assert.ok(reserveIndex >= 0 && reserveIndex < promoteIndex && promoteIndex < transitionFrameIndex
+    && transitionFrameIndex < entranceIndex && entranceIndex < optimisticIndex && optimisticIndex < createIndex,
+  "reserve and promote the new session, let its UI transition render, then animate the Send Later prompt into its dock row before creating the task");
   assert.match(sendLaterSource, /const targetSessionPromise = targetSessionId[\s\S]*?: ensureNewSession\(\);/,
     "a provisional page reserves one durable conversation for all scheduled prompts from that page");
   assert.match(sendLaterSource, /sessionId: targetSessionId,/,
