@@ -13007,7 +13007,7 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   border: 0;
 }
 
-/* **One view button, not a strip of four** (2026-12, by request). The header closes with one
+/* **One view button, not a segmented mode strip** (2026-12, by request). The header closes with one
    control at its rightmost spot: the current view's glyph and a caret, opening the list of this
    file's views under the button. **No words are painted** (by request) — `File Mode` is the
    button's accessible name and the clipped `.file-viewer-mode-label` text, and the list's rows
