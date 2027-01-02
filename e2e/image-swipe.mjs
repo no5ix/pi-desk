@@ -277,11 +277,14 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
     await page.waitForTimeout(260);
     assert.equal((await page.evaluate(read)).label, "3 / 3", `${name}: and backwards`);
 
-    // A new physical flick during the current slide animation is queued, not lost.
-    await dispatchTrackpadGesture([120, 80, 50, 30]);
-    await page.waitForTimeout(80);
-    await dispatchTrackpadGesture([120, 80, 50, 30]);
-    await page.waitForTimeout(560);
+    // Use complete physical-plus-momentum streams here too. A short four-event
+    // burst does not reliably reach the recognizer's momentum phase and therefore
+    // cannot prove that a second recognized flick is queued during the animation.
+    await dispatchTrackpadGesture([120, 96, 77, 61, 49, 39, 31, 25, 20, 16, 13, 10, 8, 6]);
+    // The first flick starts the slide immediately; the second physical input
+    // interrupts its momentum before the slide has finished.
+    await dispatchTrackpadGesture([140, 112, 90, 72, 58, 46, 37, 29, 23, 18, 14, 11, 9, 7]);
+    await page.waitForTimeout(750);
     assert.equal((await page.evaluate(read)).label, "2 / 3", `${name}: a second flick during animation is preserved`);
 
     await page.keyboard.press("Escape");
