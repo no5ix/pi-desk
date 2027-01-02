@@ -622,12 +622,8 @@ function legacyGatewayPid(port, cwd) {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
       }).trim();
-      const escapedEntry = expectedEntry.replace(/[.*+?^${}()|[\]\\]/g, "\\      const command = execFileSync("ps", ["-p", String(pid), "-o", "command="], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      }).trim();
-      if (command.includes(expectedEntry)) return pid;");
-      if (new RegExp(`(?:^|\\s)["']?${escapedEntry}["']?(?:\\s|$)`).test(command)) return pid;
+      const commandTokens = command.match(/"[^"]+"|'[^']+'|\\S+/g) ?? [];
+      if (commandTokens.some((token) => token.replace(/^["']|["']$/g, "") === expectedEntry)) return pid;
     }
   } catch {
     // lsof / ps are not available on every platform; in that case an unidentifiable listener
