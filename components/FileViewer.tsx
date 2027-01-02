@@ -66,6 +66,7 @@ import { appNotify } from "@/lib/notification-store";
 import {
   fallbackFileDisplayMode,
   resolveFileViewerHost,
+  isFileViewerDisplayMode,
   resolveInitialFileDisplayMode,
   resolveInitialWrapLines,
   type FileViewerDisplayMode as DisplayMode,
@@ -1284,7 +1285,8 @@ function TextFileViewer({
    * in a view nobody picked after the app's default moved.
    */
   const initialDisplayModePicked =
-    initialState?.displayModePicked === true || initialDisplayMode !== undefined;
+    (initialState?.displayModePicked === true && isFileViewerDisplayMode(initialState.displayMode))
+    || isFileViewerDisplayMode(initialDisplayMode);
   // Prose (Markdown, plain text) wraps by default; code keeps its columns. A saved choice wins.
   // A temp file has no path to read a kind from, and it is a prose buffer (it opens in
   // Markdown — `UNTITLED_DEFAULT_LANGUAGE`), so it joins the prose side: its long line is
