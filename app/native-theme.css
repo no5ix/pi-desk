@@ -13542,7 +13542,7 @@ html.dark .scheduled-back {
   /* No outline. The warning's own tint is the separation; the rule around it only made a
      coloured box inside the form's column. */
   border: none;
-  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  background: color-mix(in srgb, var(--queue-hue) 12%, transparent);
 }
 
 .scheduled-warning p { margin: 0; }
@@ -15156,16 +15156,15 @@ html.native-desktop :is(
   min-width: 0;
 }
 .composer-send-later-pill {
-  --queue-hue: var(--warning);
   height: var(--send-later-pill-height);
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
   padding: 4px 10px;
-  border: var(--hairline) solid color-mix(in srgb, var(--queue-hue) 38%, transparent);
+  border: none;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--queue-hue) 12%, transparent);
+  background: var(--bg-hover);
   color: var(--text-muted);
   font-size: var(--fs-caption);
   font-family: var(--font-mono);
@@ -15173,7 +15172,7 @@ html.native-desktop :is(
   transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
 }
 .composer-send-later-pill:hover {
-  background: color-mix(in srgb, var(--queue-hue) 20%, transparent);
+  background: var(--bg-selected);
   color: var(--text);
 }
 /* The armed moment went past while the prompt was being written. The pill takes the ink the
