@@ -5083,6 +5083,30 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   transform: rotate(90deg);
 }
 
+/* The file list's folder fold (components/FileExplorer.tsx): the same
+   measured-height fold as the branch panel's group folders (the rules above
+   for .git-group-children, driven by lib/sidebar-fold-motion.ts). The module
+   measures the box's height in pixels and transitions it, and the closing
+   box keeps its rows mounted until the height reaches zero. These rules are
+   what make the transition exist: clip the growing content, ride the fold's
+   curve, and stay unmounted at rest — a settled box carries no [data-fold],
+   so an open tree animates nothing. */
+.file-tree-children[data-fold="opening"],
+.file-tree-children[data-fold="closing"] {
+  overflow: hidden;
+  transition:
+    height var(--dur-fold) var(--ease-fold),
+    padding-bottom var(--dur-fold) var(--ease-fold),
+    opacity var(--dur-fold) var(--ease-fold);
+}
+.file-tree-children[data-fold="closing"] {
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* The module jumps to the end state and unmounts the closing rows at once. */
+  .file-tree-children[data-fold] { transition: none; }
+}
+
 .file-tree-icon {
   display: flex;
   flex: 0 0 auto;

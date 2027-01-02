@@ -39,6 +39,7 @@ import { revealFileLabel } from "@/lib/file-context-menu";
 import { buildFileActionItems } from "@/lib/file-action-items";
 import { requestFileOperation } from "@/lib/file-ops-client";
 import { copyText } from "@/lib/clipboard";
+import { applySidebarFold, SIDEBAR_FOLD_SETTLE_MS } from "@/lib/sidebar-fold-motion";
 
 /** Why a listed entry is specially treated. */
 type HiddenReason = Exclude<FileTreeHiddenReason, "always">;
@@ -354,6 +355,38 @@ const HIDDEN_REASON_KEYS = {
   ignored: "files.hiddenIgnored",
 } as const satisfies Record<HiddenReason, string>;
 
+/**
+ * The fold state of one folder's children box, on the same engine as the
+ * branch panel's group folders (lib/sidebar-fold-motion.ts, used by
+ * components/git/branch/BranchSidebar.tsx).
+ *
+ * `closing` keeps a collapsed folder's rows mounted for the length of the
+ * height transition, and `settle` releases them when the height reaches zero —
+ * the rows unmount at the end of the motion, not on a timer. `opening` marks a
+ * folder opened by a click: a box that mounts open (the root row, a reveal,
+ * search results) is settled open and must not play. The answer is decided
+ * **during render**, one step per toggle — an effect-computed answer lands a
+ * frame late, and the collapsing box collapses twice (useProjectFold's lesson).
+ */
+function useFolderFold(open: boolean) {
+  const [fold, setFold] = useState(() => ({ from: open, closing: false, opening: false }));
+  if (fold.from !== open) {
+    setFold({ from: open, closing: !open, opening: open });
+  }
+  const settle = useCallback(() => {
+    setFold((prev) => (prev.closing ? { ...prev, closing: false } : prev));
+  }, []);
+  const closing = fold.closing;
+  // The safety net useProjectFold carries: a transition that never reports
+  // (a hidden panel, a background tab) must not pin the closing rows forever.
+  useEffect(() => {
+    if (!closing) return;
+    const timer = setTimeout(settle, SIDEBAR_FOLD_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [closing, settle]);
+  return { closing: fold.closing, opening: fold.opening, settle };
+}
+
 export function TreeNode({
   node,
   depth,
@@ -413,6 +446,9 @@ export function TreeNode({
   isRoot?: boolean;
 }) {
   const open = expandedPaths.has(node.fullPath);
+  // The children box below is a fold: a collapse keeps its rows mounted while
+  // the height shrinks, an expansion plays from zero.
+  const fold = useFolderFold(open);
   const isDropTarget = node.isDir && dropTargetPath === node.fullPath;
   const hidden = node.hidden ?? parentHidden;
   const highlighted = highlightedPaths.has(node.fullPath);
@@ -578,7 +614,7 @@ export function TreeNode({
           <svg
             width="10" height="10" viewBox="0 0 10 10" fill="none"
             stroke="var(--text-dim)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
-            style={{ flexShrink: 0, transform: open ? "rotate(90deg)" : "none", transition: "transform var(--dur-fast) var(--ease-native)" }}
+            style={{ flexShrink: 0, transform: open ? "rotate(90deg)" : "none", transition: "transform var(--dur-fold) var(--ease-fold)" }}
           >
             <polyline points="3 2 7 5 3 8" />
           </svg>
@@ -766,8 +802,25 @@ export function TreeNode({
           )}
         </div>
       )}
-      {node.isDir && open && !pendingLinkTarget && (
-        <div>
+      {node.isDir && (open || fold.closing) && !pendingLinkTarget && (
+        <div
+          className="file-tree-children"
+          data-fold={open ? "opening" : "closing"}
+          // The fold's height is measured and animated here, exactly as the
+          // branch panel's group folders (lib/sidebar-fold-motion.ts): the rows
+          // below slide with the content from the first frame, and the closing
+          // rows unmount when the height reaches zero. The opening follows late
+          // growth: a folder lists its rows asynchronously, and rows that land
+          // mid-flight ride the same curve from the frame they are visible.
+          ref={(element) => {
+            if (!element) return;
+            applySidebarFold(element, {
+              closed: !open,
+              animateOpen: fold.opening,
+              onSettled: fold.settle,
+            });
+          }}
+        >
           {children.map((child) => (
             <TreeNode
               key={child.fullPath}
@@ -970,7 +1023,7 @@ function ChangesFolderRow({
       <svg
         width="10" height="10" viewBox="0 0 10 10" fill="none"
         stroke="var(--text-dim)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
-        style={{ flexShrink: 0, transform: open ? "rotate(90deg)" : "none", transition: "transform 0.1s" }}
+        style={{ flexShrink: 0, transform: open ? "rotate(90deg)" : "none", transition: "transform var(--dur-fold) var(--ease-fold)" }}
         aria-hidden="true"
       >
         <polyline points="3 2 7 5 3 8" />
@@ -990,6 +1043,68 @@ function ChangesFolderRow({
       >
         {node.name}
       </span>
+    </div>
+  );
+}
+
+/**
+ * One folder of the Git changes tree: the row and its children box. The box is
+ * the same measured-height fold as the file tree and the branch panel
+ * (lib/sidebar-fold-motion.ts), and the folder lives in its own component
+ * because the fold's state is per-folder hooks, which no render loop can own.
+ */
+function ChangesFolderNode({
+  node,
+  depth,
+  cwd,
+  statusByPath,
+  collapsedPaths,
+  onToggleExpanded,
+  onOpenFile,
+  onAtMention,
+  t,
+}: {
+  node: SearchTreeNode;
+  depth: number;
+  cwd: string;
+  statusByPath: Map<string, GitFileStatus>;
+  collapsedPaths: Set<string>;
+  onToggleExpanded: (path: string, open: boolean) => void;
+  onOpenFile: OpenFileHandler;
+  onAtMention?: (relativePath: string, isDir: boolean) => void;
+  t: Translate;
+}) {
+  const open = !collapsedPaths.has(node.path);
+  const fold = useFolderFold(open);
+  return (
+    <div>
+      <ChangesFolderRow node={node} depth={depth} open={open} onToggle={onToggleExpanded} />
+      {(open || fold.closing) && (
+        <div
+          className="file-tree-children"
+          data-fold={open ? "opening" : "closing"}
+          ref={(element) => {
+            if (!element) return;
+            applySidebarFold(element, {
+              closed: !open,
+              animateOpen: fold.opening,
+              onSettled: fold.settle,
+            });
+          }}
+        >
+          <ChangesTreeRows
+            nodes={node.children}
+            depth={depth + 1}
+            cwd={cwd}
+            statusByPath={statusByPath}
+            collapsedPaths={collapsedPaths}
+            onToggleExpanded={onToggleExpanded}
+            onOpenFile={onOpenFile}
+            onAtMention={onAtMention}
+            t={t}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -1019,24 +1134,19 @@ function ChangesTreeRows({
     <>
       {nodes.map((node) => {
         if (node.isDir) {
-          const open = !collapsedPaths.has(node.path);
           return (
-            <div key={`dir:${node.path}`}>
-              <ChangesFolderRow node={node} depth={depth} open={open} onToggle={onToggleExpanded} />
-              {open && (
-                <ChangesTreeRows
-                  nodes={node.children}
-                  depth={depth + 1}
-                  cwd={cwd}
-                  statusByPath={statusByPath}
-                  collapsedPaths={collapsedPaths}
-                  onToggleExpanded={onToggleExpanded}
-                  onOpenFile={onOpenFile}
-                  onAtMention={onAtMention}
-                  t={t}
-                />
-              )}
-            </div>
+            <ChangesFolderNode
+              key={`dir:${node.path}`}
+              node={node}
+              depth={depth}
+              cwd={cwd}
+              statusByPath={statusByPath}
+              collapsedPaths={collapsedPaths}
+              onToggleExpanded={onToggleExpanded}
+              onOpenFile={onOpenFile}
+              onAtMention={onAtMention}
+              t={t}
+            />
           );
         }
         const status = statusByPath.get(node.path);
