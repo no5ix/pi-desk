@@ -318,6 +318,18 @@ test("a run in progress defers the stop instead of cutting the page's streams", 
 });
 
 
+test("a local shutdown request is acknowledged before an idle gateway closes", async () => {
+  await withGateway({ PI_WEB_GATEWAY_IDLE_TIMEOUT_MS: "60000", PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS: "60000" }, async (gw) => {
+    assert.equal(await gw.portOpen(), false, "Next.js has not been started");
+    const result = await stopOwnedHostGateway({
+      cwd: gw.dir,
+      env: { ...process.env, PI_WEB_GATEWAY_PORT: String(gw.port) },
+    });
+    assert.equal(result.stopped, true, "the helper receives the acknowledgement even when shutdown has no Next child to wait for");
+    assert.equal(await portOpen(gw.port), false, "the idle gateway releases its listener");
+  });
+});
+
 test("a local shutdown request closes the gateway and its owned Next.js without stopping the runtime", async () => {
   await withGateway({ PI_WEB_GATEWAY_IDLE_TIMEOUT_MS: "60000", PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS: "60000" }, async (gw) => {
     assert.match(await gw.request(), /stub-next/);
