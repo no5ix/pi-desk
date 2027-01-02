@@ -35,7 +35,9 @@ test("the file mode model and menu expose only Preview, Diff, and Edit", () => {
   assert.doesNotMatch(icons, /ArtifactSourceIcon|artifact-source|SOURCE_CHEVRONS|mode === ["\x27]source["\x27]/);
   assert.doesNotMatch(menu, /mode: ["\x27]source["\x27]/);
   assert.doesNotMatch(artifactView, /showSource|sourceVisible|i18n\.source|FileViewModeIcon/);
-  assert.match(artifactView, /const showCode = held \|\| \(generating && !streaming\) \|\| !previewable/);
+  assert.match(artifactView, /const showCode = \(held && !previewRequested\) \|\| \(generating && !streaming\) \|\| !previewable/);
+  assert.match(artifactView, /const previewButton = showCode && held && previewable/);
+  assert.match(artifactView, /setPreviewRequest\(\{ key: versionKey, content: version\.content \}\)/);
 });
 
 test("the demo keeps ordinary text files readable without a Source mode", () => {
