@@ -215,6 +215,7 @@ export async function executeRun(
   const targetSessionId = typeof task.targetSessionId === "string" && task.targetSessionId
     ? task.targetSessionId
     : null;
+  const isTargetedSendLater = isSendLaterTask(task) && targetSessionId !== null;
   // Asked before any timer is armed and before a session is started: a run that cannot honour
   // the target starts nothing, so there is nothing to abort, name, mark, or clean up.
   if (targetSessionId && !deps.startTargetSession) {
@@ -233,6 +234,9 @@ export async function executeRun(
   // over the prompt count too, so a start that never settles still frees its slot.
   let timedOut = false;
   let promptAdmitted = false;
+  let followUpQueued = false;
+  let queuedBehindRun = false;
+  let ourUserRowLanded = false;
   const durationMs = deps.durationMs ?? task.maxDurationMin * 60_000;
   const gaveUp = new Promise<void>((resolve) => {
     abortTimer = setTimeout(() => {
@@ -241,7 +245,7 @@ export async function executeRun(
       // A Send Later run shares the reader's own conversation. The scheduled limit is this
       // run's watch over the prompt, never a licence to end a run the reader started: a
       // targeted session is aborted only for the plain prompt this run itself admitted.
-      if (targetSessionId && !promptAdmitted) return resolve();
+      if (targetSessionId && (isSendLaterTask(task) || followUpQueued || !promptAdmitted)) return resolve();
       void session.send({ type: "abort" }).catch(() => undefined);
       graceTimer = setTimeout(resolve, deps.abortGraceMs ?? DEFAULT_ABORT_GRACE_MS);
     }, durationMs);
@@ -320,6 +324,12 @@ export async function executeRun(
     const promptDone = new Promise<void>((resolve) => { resolveDone = resolve; });
     let lastAssistant: Record<string, unknown> | undefined;
     let promptError: string | undefined;
+    // A targeted follow-up is queued behind a run that already owns this session. Its
+    // user row can be appended before that run emits agent_end, so the first agent_end
+    // after admission is still the previous run's completion. Wait for the next
+    // agent_start/agent_end pair before settling this scheduled run.
+    let queuedPreviousRunEnded = false;
+    let queuedFollowUpStarted = false;
     const askedFor = new Set<string>();
     unsubscribe = session.onEvent((event) => {
       if (event.type === "extension_ui_request") {
@@ -328,54 +338,111 @@ export async function executeRun(
           askedFor.add(request.id);
           onAttention?.();
         }
+      } else if (event.type === "message_start") {
+        const message = event.message as Record<string, unknown> | undefined;
+        if (message?.role === "user" && !ourUserRowLanded && userRowMatchesPrompt(message, task.prompt)) {
+          ourUserRowLanded = true;
+        }
       } else if (event.type === "message_end") {
         const message = event.message as Record<string, unknown> | undefined;
         if (message?.role === "assistant") lastAssistant = message;
       } else if (event.type === "prompt_error") {
         promptError = typeof event.errorMessage === "string" ? event.errorMessage : "Prompt failed";
+      } else if (event.type === "agent_start") {
+        // The queued follow-up only starts after the pre-existing run has ended. Requiring
+        // this transition prevents that earlier run's agent_end from finishing the task.
+        if (queuedBehindRun && queuedPreviousRunEnded && ourUserRowLanded) {
+          queuedFollowUpStarted = true;
+        }
+      } else if (event.type === "agent_end") {
+        if (queuedBehindRun) {
+          if (!queuedPreviousRunEnded) {
+            // This is the run that was already in progress when Send Later was admitted.
+            queuedPreviousRunEnded = true;
+          } else if (queuedFollowUpStarted && ourUserRowLanded && event.willRetry !== true) {
+            // The follow-up's own agent_end (after any auto-retries) is its completion.
+            resolveDone();
+          }
+        }
       } else if (event.type === "prompt_done") {
-        resolveDone();
+        // Only for the plain path. A queued-mode `prompt_done` is another submission's
+        // (the conversation's own run, the composer's queue) — never this run's end.
+        if (!queuedBehindRun) resolveDone();
       }
     });
 
-    // Send Later is the composer's deferred Steer action. Pi's `steer` behavior
-    // queues the message into an active run and starts it immediately when idle, matching
-    // the manual composer path. Do not wait for the current assistant response: acceptance
-    // by the session is delivery, and the scheduler lock must be released at that boundary.
-    const isTargetedSendLater = isSendLaterTask(task) && targetSessionId !== null;
+    // A conversation with a run in flight refuses a bare prompt ("Agent is already
+    // processing"); pi's own answer is to queue it. `streamingBehavior: "followUp"` is
+    // exactly that: while streaming pi queues, while idle pi ignores the flag and starts
+    // directly (agent-session.js passes the behaviour only `isStreaming`), so the flag is
+    // safe by state and the pre-send read only chooses how the run watches for its end.
+    let targetBusy = targetSessionId !== null
+      && typeof session.isRunning === "function"
+      && session.isRunning() === true;
+    queuedBehindRun = targetBusy;
+    // A live conversation page can now prepare the same optimistic row and entrance animation
+    // used by Send Now. This is presentation only: the scheduler remains the sole sender.
+    // Give the browser a short head start; with no page connected the unattended run still
+    // proceeds normally after this bounded grace period.
     if (isSendLaterTask(task) && info.trigger !== "manual") {
-      // Presentation is advisory only. It must never delay dispatch past the scheduled time.
+      // Presentation is advisory only; a timer-expired prompt must be dispatched immediately.
       onPromptPreparing?.(sessionId);
     }
+    // send() resolves once the prompt is accepted; the run itself ends with prompt_done.
     const admitted = await Promise.race([
       session.send({
         type: "prompt",
         message: task.prompt,
         ...(promptImages ? { images: promptImages } : {}),
-        ...(isTargetedSendLater ? { streamingBehavior: "steer" as const } : {}),
+        ...(isTargetedSendLater
+          ? { streamingBehavior: "steer" as const }
+          : targetBusy ? { streamingBehavior: "followUp" as const } : {}),
       }).then(() => {
         promptAdmitted = true;
+        followUpQueued = targetBusy && !isTargetedSendLater;
         return true;
       }),
       gaveUp.then(() => false),
     ]);
     if (timedOut) {
+      // A targeted Send Later is a user steer, never a run the scheduler may abort.
+      if (isTargetedSendLater && admitted) {
+        onSessionReady?.(sessionId);
+        return { status: "succeeded", sessionId, countsAsFailure: false };
+      }
       // The abort went out while the prompt was still being admitted, so it may have missed the run.
-      if (admitted) void session.send({ type: "abort" }).catch(() => undefined);
+      if (admitted && followUpQueued) {
+        return {
+          status: "aborted",
+          error: QUEUED_FOLLOWUP_LIMIT_ERROR,
+          ...(sessionId ? { sessionId } : {}),
+          countsAsFailure: false,
+        };
+      }
+      if (admitted && !targetSessionId) void session.send({ type: "abort" }).catch(() => undefined);
       return timeLimit();
     }
     // Opening a session is not delivery. send() resolving is the point at which Pi accepted it.
     onSessionReady?.(sessionId);
 
-    // A targeted Send Later is a delivered steer message, not a background assistant run.
-    // Once Pi accepts it, finish this scheduler run immediately so another expired Send Later
-    // for the same conversation can be admitted without waiting for model generation.
+    // Pi accepting the deferred steer is delivery. Do not hold the scheduler's target lock
+    // while the assistant generates its response.
     if (isTargetedSendLater) {
       return { status: "succeeded", sessionId, countsAsFailure: false };
     }
 
     await Promise.race([promptDone, gaveUp]);
     if (timedOut) {
+      if (followUpQueued) {
+        // The prompt is queued **in the reader's conversation**; the scheduled watch ends, the
+        // reader's run is not this run's to end, and the reader's words are not lost.
+        return {
+          status: "aborted",
+          error: QUEUED_FOLLOWUP_LIMIT_ERROR,
+          ...(sessionId ? { sessionId } : {}),
+          countsAsFailure: false,
+        };
+      }
       return timeLimit();
     }
 
