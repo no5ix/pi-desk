@@ -1373,6 +1373,8 @@ function TextFileViewer({
   const hasBytesRef = useRef(false);
   /** The document on screen, mirrored for the write path: a save decides without a render. */
   const dataRef = useRef<FileData | null>(null);
+  /** Prevent duplicate chunk walks for the same search-result request. */
+  const revealChunkRequestRef = useRef<string | null>(null);
   /**
    * Where the buffer's base prefix ends on disk, in bytes.
    *
@@ -3068,9 +3070,58 @@ function TextFileViewer({
   }, []);
 
   /**
-   * Search-result line jumps are handled by Monaco in Edit. Preview moves an
-   * editable file into Edit; Diff has no stable file-line row to reveal.
+   * A search-result jump belongs to Monaco. Wait to hand it the line until the
+   * corresponding text is in the editor's buffer; a reveal issued against the first
+   * chunk is remembered by CodeEditor and would otherwise be lost when later chunks
+   * arrive.
    */
+  const editorRevealLine = useMemo(() => {
+    if (!revealLine || revealLine < 1 || (data === null && draft === null)) return undefined;
+    const editorText = draft ?? data?.content ?? "";
+    return revealLine <= editorText.split("\n").length ? revealLine : undefined;
+  }, [revealLine, draft, data?.content]);
+
+  /**
+   * A search result may point past the first 256 KB. Fetch only as far as that line,
+   * in the same append path as Load more. Do not merge disk chunks into a dirty draft:
+   * its buffer and save base describe a different snapshot.
+   */
+  const dataLoaded = data !== null;
+  useEffect(() => {
+    if (!revealLine || revealLine < 1 || loading || !dataLoaded || draft !== null || !filePath) return;
+    const initialData = dataRef.current;
+    if (!initialData) return;
+    let loadedLineCount = initialData.content.split("\n").length;
+    if (!initialData.truncated || revealLine <= loadedLineCount) return;
+
+    const requestKey = JSON.stringify([filePath, revealToken ?? revealLine]);
+    if (revealChunkRequestRef.current === requestKey) return;
+    revealChunkRequestRef.current = requestKey;
+    let cancelled = false;
+    let offset = initialData.nextOffset;
+
+    const loadUntilLine = async () => {
+      while (!cancelled && loadedLineCount < revealLine) {
+        const previousOffset = offset;
+        if (!Number.isFinite(previousOffset) || previousOffset <= 0) break;
+        const chunk = await fetchContent(filePath, { offset: previousOffset, reason: "page" });
+        if (cancelled || !chunk) break;
+        loadedLineCount += chunk.content.match(/\n/g)?.length ?? 0;
+        if (chunk.truncated !== true) break;
+        if (typeof chunk.nextOffset !== "number" || chunk.nextOffset <= previousOffset) break;
+        offset = chunk.nextOffset;
+      }
+    };
+
+    void loadUntilLine().finally(() => {
+      if (revealChunkRequestRef.current === requestKey) revealChunkRequestRef.current = null;
+    });
+    return () => {
+      cancelled = true;
+      if (revealChunkRequestRef.current === requestKey) revealChunkRequestRef.current = null;
+    };
+  }, [revealLine, revealToken, loading, dataLoaded, draft, filePath, fetchContent]);
+
   // Preview has no line rows. When a search result asks for a line,
   // move editable files to Monaco, which owns the line reveal and caret placement.
   useEffect(() => {
@@ -3707,7 +3758,7 @@ function TextFileViewer({
               // for. The widget's own effect is gated on the editor being created, so the
               // jump survives a panel that opens around it; the token is the asking, so
               // the same line pressed twice moves the caret twice.
-              revealLine={revealLine}
+              revealLine={editorRevealLine}
               revealToken={revealToken}
               // The document's identity, its language and its indentation: the model,
               // the syntax and the tab stop are keyed and set per document, so a tab
