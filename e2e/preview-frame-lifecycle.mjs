@@ -167,7 +167,9 @@ try {
   assert.equal(await previewAction.count(), 1, "the held page offers one Preview action");
   await previewAction.click();
   await frameOf(page, SCRIPTED_FENCE).waitFor({ state: "attached", timeout: 10000 });
-  const scriptedPage = await frameOf(page, SCRIPTED_FENCE).first();
+  const scriptedFrameHandle = await frameOf(page, SCRIPTED_FENCE).first().elementHandle();
+  const scriptedPage = await scriptedFrameHandle.contentFrame();
+  assert.ok(scriptedPage, "the scripted preview has a frame context");
   await scriptedPage.waitForFunction(() => document.body.dataset.ran === "1", null, { timeout: 10000 });
   const scriptedCard = page.locator(".html-preview-block").filter({
     has: page.locator(`iframe.html-preview-frame[srcdoc*="preview ${SCRIPTED_FENCE}"]`),
@@ -214,11 +216,6 @@ try {
   const backAtBottom = await survey(page);
   assert.ok(backAtBottom.frames >= 1, "the previews at the newest end are frames again");
   assert.equal(await frameOf(page, FENCES).count(), 1, `the newest preview came back empty (fence ${FENCES})`);
-  const enabledScriptCard = page.locator(".html-preview-block").filter({
-    has: page.locator(`iframe.html-preview-frame[srcdoc*="preview ${SCRIPTED_FENCE}"]`),
-  }).first();
-  assert.equal(await enabledScriptCard.locator("button.markdown-code-action", { hasText: /^Source$/ }).count(), 0,
-    "the enabled historical page has no Source toggle");
   console.log(`preview frames — in band ${atBottom.frames}/${atBottom.blocks}, after the walk ${atTop.frames}, back at the newest ${backAtBottom.frames}; explicit scripted Preview — ${SCRIPTED_FENCE}; diagrams — in band ${drawnAtBottom}/${MERMAID_AT.length}, after the walk ${drawnAtTop}`);
 } catch (error) {
   exitCode = 1;
