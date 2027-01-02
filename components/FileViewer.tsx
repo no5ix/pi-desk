@@ -1268,7 +1268,7 @@ function TextFileViewer({
   // The path default is resolved here, before the first fetch, so a markdown or
   // HTML file renders its preview as the first thing painted. Deciding it after
   // the contents load painted the wrong view for a frame first.
-  // A buffer with no path has no source or diff to read, and opens in the editor —
+  // A buffer with no path has no file or diff to read, and opens in the editor —
   // a document being written — but the resolver's rule still stands over it: the
   // reader's own picked view is theirs, so a Preview picked on this buffer is what
   // it opens in until they choose again. The tab names `edit` as the opening view,
@@ -2907,7 +2907,7 @@ function TextFileViewer({
     //
     // The demote's target is this file's own next view, asked of `fallbackDisplayMode`:
     // staging a file in `Diff` leaves no diff, and the tab answers `Preview` (a rendered
-    // document) or `Edit` (a buffer) — never the read view the app no longer shows.
+    // document) or `Edit` (a buffer) — never a view the app no longer offers.
     if (diffDemoted && displayMode === "diff") {
       updateDisplayMode(fallbackDisplayMode);
     }
@@ -3070,25 +3070,10 @@ function TextFileViewer({
   }, []);
 
   /**
-   * Jump to the line a search result named.
-   *
-   * The request is honoured in every view that can show the line:
-   *
-   * - **source** — the row is scrolled to the middle and flashed, so the eye finds
-   *   the line the panel named.
-   * - **edit** — Monaco reveals the line, puts the caret on it and flashes it.
-   * - **preview** — the rendered document has no lines, so the viewer goes to
-   *   the editor: a reader who clicked line 1284 asked for a line, and the
-   *   preview cannot show one. (The outline's own jump stays in the preview, where
-   *   a heading *is* an element.)
-   * - **diff** — a line of the file is not a row of a diff. The file opens and the
-   *   reader switches, which is the honest outcome and not a silent miss.
-   *
-   * The token is the asking, so the same result pressed twice jumps twice, even
-   * when the tab already carries that line. A large file is read in chunks, so a
-   * line past the loaded text asks for the rest once and lands when it arrives.
+   * Search-result line jumps are handled by Monaco in Edit. Preview moves an
+   * editable file into Edit; Diff has no stable file-line row to reveal.
    */
-  // A preview has no source-line rows. When a search result asks for a line,
+  // Preview has no line rows. When a search result asks for a line,
   // move editable files to Monaco, which owns the line reveal and caret placement.
   useEffect(() => {
     if (!revealLine || revealLine < 1 || loading || data === null) return;
