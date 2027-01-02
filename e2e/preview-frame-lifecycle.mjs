@@ -33,10 +33,8 @@ import { writePreviewFixture } from "./memory-fixture.mjs";
  *    height the page last reported, which is what the chat's scroll anchor is measured
  *    against;
  *  - scrolling back gives the same page, not an empty box;
- *  - the Source/Preview toggle still works on a card in front of the reader;
- *  - a page that carries a `<script>` is still shown as source until asked. That rule is
- *    older than this one, and it is checked beside a plain fence in the same position so
- *    the new mount rule cannot be what silenced it.
+ *  - a page that carries a `<script>` stays inert until the reader explicitly chooses
+ *    Preview, while an ordinary page beside it is already rendered.
  */
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const artifactsDir = join(root, "test-results/preview-frame-lifecycle");
