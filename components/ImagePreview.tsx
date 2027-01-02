@@ -19,7 +19,7 @@ const SWIPE_MIN_PX = 40;
 /** A trackpad's momentum sends dozens of wheel events per gesture; they add up to one
  *  page turn, then a short rest before the next gesture is taken seriously. */
 const WHEEL_STEP_PX = 60;
-const WHEEL_COOLDOWN_MS = 260;
+const WHEEL_COOLDOWN_MS = 360;
 
 interface GalleryItem {
   src: string;
@@ -37,7 +37,7 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   // The images of the open preview, in the order the conversation shows them.
   const [gallery, setGallery] = useState<GalleryItem[]>([{ src, alt }]);
-  const swipeRef = useRef<{ x: number; y: number; id: number } | null>(null);
+  const swipeRef = useRef<{ x: number; y: number; id: number; target: HTMLImageElement } | null>(null);
   const swipedRef = useRef(false);
   const wheelRef = useRef({ acc: 0, at: 0 });
   const [transitionDirection, setTransitionDirection] = useState<-1 | 0 | 1>(0);
@@ -177,14 +177,15 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
 
   const onPointerDown = (event: React.PointerEvent<HTMLDialogElement>) => {
     if (event.pointerType === "mouse" || !event.isPrimary || swipeRef.current || isAnimatingRef.current) return;
-    swipeRef.current = { x: event.clientX, y: event.clientY, id: event.pointerId };
+    if (!(event.target instanceof HTMLImageElement) || !event.target.classList.contains("image-preview-image")) return;
+    swipeRef.current = { x: event.clientX, y: event.clientY, id: event.pointerId, target: event.target };
     swipedRef.current = false;
-    // Capture keeps the matching release associated with this gesture if the finger
-    // leaves the image. Synthetic test events and a few embedded browsers may reject it.
+    // Capture on the image itself so the post-swipe click is still delivered to its
+    // tap handler (capturing on the dialog would turn it into a backdrop click).
     try {
-      event.currentTarget.setPointerCapture(event.pointerId);
+      event.target.setPointerCapture(event.pointerId);
     } catch {
-      // The dialog still receives the bubbling pointerup in those environments.
+      // Synthetic test events and a few embedded browsers may reject capture.
     }
   };
 
@@ -193,8 +194,8 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
     if (!start || start.id !== event.pointerId) return;
     swipeRef.current = null;
     try {
-      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-        event.currentTarget.releasePointerCapture(event.pointerId);
+      if (start.target.hasPointerCapture(event.pointerId)) {
+        start.target.releasePointerCapture(event.pointerId);
       }
     } catch {
       // Capture may already have been released by the browser.

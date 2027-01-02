@@ -61,10 +61,10 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}/`;
 
 /** A pointer's press and release, of the type the gesture is supposed to be. */
-const drag = ({ x1, y1, x2, y2, pointerType }) => {
+const drag = ({ x1, y1, x2, y2, pointerType, isPrimary = true }) => {
   const target = document.querySelector(".image-preview-dialog[open] .image-preview-image");
   const fire = (type, x, y) => target.dispatchEvent(new PointerEvent(type, {
-    bubbles: true, cancelable: true, composed: true, pointerType, pointerId: 7, clientX: x, clientY: y, isPrimary: true,
+    bubbles: true, cancelable: true, composed: true, pointerType, pointerId: 7, clientX: x, clientY: y, isPrimary,
   }));
   fire("pointerdown", x1, y1);
   fire("pointerup", x2, y2);
@@ -164,6 +164,11 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
     assert.equal(swiped.label, "2 / 3", `a swipe turns the page (${swiped.label})`);
     assert.equal(swiped.picture, "second picture", "and the picture on screen is the next one");
 
+    // A secondary touch must not be allowed to consume another gallery turn.
+    await page.evaluate(drag, { x1: from, y1: y, x2: to, y2: y, pointerType: "touch", isPrimary: false });
+    await page.waitForTimeout(40);
+    assert.equal((await page.evaluate(read)).label, "2 / 3", "a secondary pointer cannot skip another image");
+
     // The same travel with a mouse pointer is not a swipe.
     await page.evaluate(drag, { x1: from, y1: y, x2: to, y2: y, pointerType: "mouse" });
     await page.waitForTimeout(220);
@@ -224,15 +229,15 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
 
     // The ring: past the last picture is the first.
     await page.mouse.wheel(120, 0);
-    await page.waitForTimeout(340);
+    await page.waitForTimeout(440);
     const wrapped = await page.evaluate(read);
     assert.equal(wrapped.label, "3 / 3", `a second flick turns the next page (${wrapped.label})`);
     await page.mouse.wheel(120, 0);
-    await page.waitForTimeout(340);
+    await page.waitForTimeout(440);
     const ring = await page.evaluate(read);
     assert.equal(ring.label, "1 / 3", `past the last picture is the first (${ring.label})`);
     await page.mouse.wheel(-120, 0);
-    await page.waitForTimeout(340);
+    await page.waitForTimeout(440);
     const back = await page.evaluate(read);
     assert.equal(back.label, "3 / 3", `and the ring goes back the other way (${back.label})`);
 

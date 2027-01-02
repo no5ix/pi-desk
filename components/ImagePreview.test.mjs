@@ -90,14 +90,14 @@ test("the overlay has no direction plates, and its two plates let the photo thro
 
 
 test("image navigation is serialized and uses an animated three-image track", () => {
-  assert.match(source, /isAnimatingRef\\.current/);
+  assert.match(source, /isAnimatingRef\.current/);
   assert.match(source, /const finishTransition = useCallback/);
-  assert.match(source, /onTransitionEnd=\\{/);
-  assert.match(source, /data-transitioning=\\{transitionDirection !== 0\\}/);
-  assert.match(source, /setPointerCapture\\(event\\.pointerId\\)/);
-  assert.match(source, /!event\\.isPrimary/);
-  assert.match(source, /onLostPointerCapture=\\{onPointerCancel\\}/);
-  assert.match(forkCss, /\\.image-preview-track\\[data-transitioning="true"\\][\\s\\S]*?transition: transform 240ms/);
-  assert.match(forkCss, /\\.image-preview-track\\[data-direction="1"\\][\\s\\S]*?translate3d\\(-66\\.666667%/);
-  assert.match(forkCss, /@media \\(prefers-reduced-motion: reduce\\)[\\s\\S]*?\\.image-preview-track[\\s\\S]*?transition-duration: 1ms/);
+  assert.match(source, /onTransitionEnd=\{/);
+  assert.match(source, /data-transitioning=\{transitionDirection !== 0\}/);
+  assert.match(source, /setPointerCapture\(event\.pointerId\)/);
+  assert.match(source, /!event\.isPrimary/);
+  assert.match(source, /onLostPointerCapture=\{onPointerCancel\}/);
+  assert.match(forkCss, /\.image-preview-track\[data-transitioning="true"\][\s\S]*?transition: transform 240ms/);
+  assert.match(forkCss, /\.image-preview-track\[data-direction="1"\][\s\S]*?translate3d\(-66\.666667%/);
+  assert.match(forkCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.image-preview-track[\s\S]*?transition-duration: 1ms/);
 });
