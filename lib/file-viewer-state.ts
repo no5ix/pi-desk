@@ -1,4 +1,5 @@
 import { getFileExt } from "./file-types.ts";
+import { isEditableExtension } from "./editor/language.ts";
 
 /** The views a file can actually enter. */
 export type FileViewerDisplayMode = "preview" | "diff" | "edit";
@@ -42,7 +43,7 @@ export function defaultFileDisplayModeForPath(
   if (host === "desktop") return "edit";
   if (!filePath) return "edit";
   if (PREVIEW_FIRST_EXTENSIONS.has(getFileExt(filePath))) return "preview";
-  return "edit";
+  return isEditableExtension(filePath) ? "edit" : "preview";
 }
 
 export function fallbackFileDisplayMode(
