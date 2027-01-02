@@ -4240,6 +4240,23 @@ export class AgentSessionWrapper {
           // queued: the POST answers at once, the composer's bubble stays, and the delivered row
           // replaces it when the run starts after the compaction.
           let watchCompactionStart: (() => void) | undefined;
+          let watchPromptStart: (() => void) | undefined;
+          // A prompt submitted to an idle session can start a run without the SDK's
+          // preflight callback being observable until the prompt promise settles. That
+          // would hold promptAdmissionTail for the entire generation and strand later
+          // Send Later steers behind it. agent_start is the acceptance boundary for this
+          // path; busy-session steers still use the SDK's immediate queued preflight.
+          if (!this.inner.isStreaming) {
+            watchPromptStart = this.inner.subscribe((event) => {
+              if (
+                event.type === "agent_start"
+                && !preflightSettled
+                && promptStopGeneration === this.stopGeneration
+              ) {
+                acceptPreflight();
+              }
+            });
+          }
           if (!streamingBehavior) {
             watchCompactionStart = this.inner.subscribe((event) => {
               if (
@@ -4344,6 +4361,7 @@ export class AgentSessionWrapper {
             await preflight;
           } finally {
             watchCompactionStart?.();
+            watchPromptStart?.();
           }
           return parked ? { queued: true } : null;
         } finally {

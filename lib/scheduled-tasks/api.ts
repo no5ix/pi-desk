@@ -22,13 +22,21 @@ const MAX_DELIVERED_SESSIONS = 12;
  * `lastRun` turns those into "nothing arrived", and the conversation's waiting card reappears
  * under a prompt the reader already has.
  */
-function deliveredSessions(runs: readonly ScheduledRun[]): string[] {
+export function deliveredSessions(runs: readonly ScheduledRun[]): string[] {
   const ids: string[] = [];
   for (let index = runs.length - 1; index >= 0 && ids.length < MAX_DELIVERED_SESSIONS; index -= 1) {
     const run = runs[index];
-    const sessionId = run?.sessionId;
     // Legacy runs have no flag; new runs explicitly mark rejected prompt submissions false.
-    if (sessionId && run.promptAccepted !== false && !ids.includes(sessionId)) ids.push(sessionId);
+    if (run.promptAccepted === false) continue;
+    const sessionId = run.sessionId;
+    if (sessionId && !ids.includes(sessionId)) ids.push(sessionId);
+    // A target session can be reminted when Pi opens a file that had not been flushed at
+    // scheduling time. Once the prompt was accepted, both IDs identify the same delivery:
+    // the opened ID links to the live session, while the target ID lets its original chat
+    // retire the waiting card without waiting for an unrelated session-list refresh.
+    if (run.promptAccepted === true && run.targetSessionId && !ids.includes(run.targetSessionId)) {
+      ids.push(run.targetSessionId);
+    }
   }
   return ids;
 }
