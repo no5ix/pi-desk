@@ -113,5 +113,7 @@ test("a continuous trackpad momentum tail cannot trigger a second page turn", ()
   assert.match(source, /const reversed = Math\.sign\(event\.deltaX\) !== Math\.sign\(wheel\.lastDeltaX\)/);
   assert.match(source, /wheel\.locked/);
   assert.match(source, /wheel\.lastEventAt/);
+  assert.match(source, /pendingWheelDirectionRef/);
+  assert.match(source, /pendingWheelDirectionRef\.current = direction/);
   assert.doesNotMatch(source, /WHEEL_COOLDOWN_MS/);
 });
