@@ -16,12 +16,11 @@ interface ImagePreviewProps {
  *  as "the user meant to turn the page". Below it, a press that ends where it began is
  *  a tap, and a tap on the image closes the overlay. */
 const SWIPE_MIN_PX = 40;
-/** A trackpad's momentum sends dozens of wheel events per gesture. Keep the gesture
- *  locked until its event stream has gone quiet, but allow a strong new flick to start
- *  after a short pause instead of making the user wait for the full momentum timeout. */
+/** A trackpad's momentum sends a stream of wheel events per gesture. Keep the gesture
+ *  locked until that stream has been quiet briefly, so a later deliberate swipe works
+ *  without allowing the momentum tail to turn another page. */
 const WHEEL_STEP_PX = 60;
-const WHEEL_NEW_GESTURE_GAP_MS = 180;
-const WHEEL_GESTURE_END_MS = 500;
+const WHEEL_GESTURE_END_MS = 180;
 
 interface GalleryItem {
   src: string;
@@ -153,14 +152,9 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
       const wheel = wheelRef.current;
 
       if (wheel.locked) {
-        const quietFor = now - wheel.lastEventAt;
-        if (quietFor < WHEEL_GESTURE_END_MS) {
-          // Small events after a pause can still be a delayed momentum tail. A
-          // full-sized event after a shorter quiet gap is the start of a fresh flick.
-          if (quietFor < WHEEL_NEW_GESTURE_GAP_MS || Math.abs(event.deltaX) < WHEEL_STEP_PX) {
-            wheel.lastEventAt = now;
-            return;
-          }
+        if (now - wheel.lastEventAt < WHEEL_GESTURE_END_MS) {
+          wheel.lastEventAt = now;
+          return;
         }
         wheel.acc = 0;
         wheel.locked = false;
