@@ -618,7 +618,7 @@ function legacyGatewayPid(port, cwd) {
       });
       const actualCwd = cwdOutput.split(/\r?\n/).find((line) => line.startsWith("n"))?.slice(1);
       if (actualCwd !== expectedCwd) continue;
-      const command = execFileSync("ps", ["-p", String(pid), "-o", "command="], {
+      const command = execFileSync("ps", ["-ww", "-p", String(pid), "-o", "command="], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
       }).trim();
