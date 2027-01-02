@@ -58,8 +58,8 @@ try {
   fail(error instanceof Error ? error.message : String(error));
 }
 
-// Retire this checkout's loopback gateway before choosing the direct LAN port. In particular,
-// doing this after port allocation would see the gateway on 30141 and incorrectly skip to 30142.
+// Retire this checkout's loopback gateway before starting the direct LAN server. The gateway
+// and its on-demand Next process are separate listeners and must not remain as a second entry.
 try {
   const gateway = await stopOwnedHostGateway({ cwd: root });
   if (gateway.stopped) console.log(`[pi-web] stopped this checkout's host gateway on port ${String(gateway.port)} for direct LAN serving`);
@@ -71,8 +71,7 @@ try {
 
 let port;
 try {
-  // The same allocation as the loopback launchers, probed on the host this one binds, so a
-  // second checkout on an exposed port walks up from 30141 too.
+  // Allocate on the host this server binds, starting after the gateway's reserved listener ports.
   const portEnv = { ...process.env };
   if (requestedPort === undefined) {
     // Let the allocator scan from the first non-gateway port instead of treating a synthetic
