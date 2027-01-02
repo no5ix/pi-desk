@@ -249,10 +249,16 @@ function readFileTabs(value: unknown): PersistedPanelFileTab[] {
       diffCommitSha: typeof record.diffCommitSha === "string" ? record.diffCommitSha : null,
       compareWith,
     };
-    const mode = record.initialDisplayMode ?? record.displayMode;
-    // Older persisted records may still name the removed "source" mode.
-    // Restore only modes the current viewer supports.
-    if (isFileViewerDisplayMode(mode)) {
+    // Prefer a supported explicit open hint, then a supported reported mode.
+    // An obsolete hint must not hide a valid mode the viewer saved alongside it.
+    const initialMode = isFileViewerDisplayMode(record.initialDisplayMode)
+      ? record.initialDisplayMode
+      : undefined;
+    const reportedMode = isFileViewerDisplayMode(record.displayMode)
+      ? record.displayMode
+      : undefined;
+    const mode = initialMode ?? reportedMode;
+    if (mode) {
       tab.displayMode = mode;
       // A record that names the view the file was **opened** in carries a caller's request,
       // which is a choice. A record that only reports the mode the viewer was showing may
@@ -260,7 +266,7 @@ function readFileTabs(value: unknown): PersistedPanelFileTab[] {
       // from before the flag exists is not, and the moved default reaches it.
       tab.displayModePicked = typeof record.displayModePicked === "boolean"
         ? record.displayModePicked
-        : record.initialDisplayMode !== undefined;
+        : initialMode !== undefined;
     }
     if (typeof record.page === "number" && Number.isFinite(record.page) && record.page > 0) {
       tab.page = Math.floor(record.page);
