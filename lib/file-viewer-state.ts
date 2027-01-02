@@ -32,9 +32,9 @@ export function resolveFileViewerHost(input: {
 }
 
 /**
- * Renderable documents open in Preview on the web; other files open in Edit.
- * The desktop shell is always an editor. Unsupported files fall through to
- * FileViewer's download-only surface.
+ * Renderable documents open in Preview on the web; editable text opens in Edit.
+ * Binary/download-only files use Preview as the safe fallback. The desktop shell
+ * requests Edit by default, while unsupported files fall through to the download surface.
  */
 export function defaultFileDisplayModeForPath(
   filePath?: string,
