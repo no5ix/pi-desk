@@ -22,7 +22,7 @@ const SWIPE_MIN_PX = 40;
 const WHEEL_STEP_PX = 60;
 const WHEEL_GESTURE_END_MS = 500;
 const WHEEL_RESTART_MIN_PX = 45;
-const WHEEL_RESTART_FACTOR = 1.8;
+const WHEEL_RESTART_FACTOR = 1.5;
 
 interface GalleryItem {
   src: string;
@@ -144,9 +144,9 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
   }, []);
 
   // A wheel gesture includes its momentum tail, even when events arrive after the
-  // image transition has finished. Keep consuming that tail until there has been a
-  // full quiet interval; a fixed cooldown from the first event can split one long
-  // trackpad flick into two page turns.
+  // image transition has finished. Momentum decays, while a fresh physical flick
+  // accelerates or reverses; use that shape as well as a quiet timeout to distinguish
+  // them, since trackpad event streams do not expose reliable gesture boundaries.
   useEffect(() => {
     if (!open) return;
     const dialog = dialogRef.current;
