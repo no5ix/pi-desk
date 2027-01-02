@@ -224,21 +224,28 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
     await page.mouse.wheel(120, 0);
     await page.mouse.wheel(80, 0);
     await page.mouse.wheel(60, 0);
-    await page.waitForTimeout(420);
+    // Momentum can outlast the 240ms animation. These late, smaller events still
+    // belong to the original flick and must not become a second page turn.
+    await page.waitForTimeout(390);
+    await page.mouse.wheel(35, 0);
+    await page.waitForTimeout(80);
+    await page.mouse.wheel(35, 0);
+    await page.waitForTimeout(300);
     const flicked = await page.evaluate(read);
-    assert.equal(flicked.label, "2 / 3", `one flick turns one page (${flicked.label})`);
+    assert.equal(flicked.label, "2 / 3", `one flick turns one page even with a late momentum tail (${flicked.label})`);
 
-    // The ring: past the last picture is the first.
+    // A distinct flick is accepted after the previous gesture has gone quiet.
+    await page.waitForTimeout(260);
     await page.mouse.wheel(120, 0);
-    await page.waitForTimeout(440);
+    await page.waitForTimeout(560);
     const wrapped = await page.evaluate(read);
     assert.equal(wrapped.label, "3 / 3", `a second flick turns the next page (${wrapped.label})`);
     await page.mouse.wheel(120, 0);
-    await page.waitForTimeout(440);
+    await page.waitForTimeout(560);
     const ring = await page.evaluate(read);
     assert.equal(ring.label, "1 / 3", `past the last picture is the first (${ring.label})`);
     await page.mouse.wheel(-120, 0);
-    await page.waitForTimeout(440);
+    await page.waitForTimeout(560);
     const back = await page.evaluate(read);
     assert.equal(back.label, "3 / 3", `and the ring goes back the other way (${back.label})`);
 
