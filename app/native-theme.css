@@ -15157,9 +15157,9 @@ html.native-desktop :is(
   gap: 6px;
   min-width: 0;
   padding: 4px 10px;
-  border: none;
+  border: var(--hairline) solid color-mix(in srgb, var(--warning) 38%, transparent);
   border-radius: 999px;
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
   color: var(--text-muted);
   font-size: var(--fs-caption);
   font-family: var(--font-mono);
@@ -15167,7 +15167,7 @@ html.native-desktop :is(
   transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
 }
 .composer-send-later-pill:hover {
-  background: var(--bg-selected);
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
   color: var(--text);
 }
 /* The armed moment went past while the prompt was being written. The pill takes the ink the
