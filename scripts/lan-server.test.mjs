@@ -49,7 +49,12 @@ test("the launcher rejects an unknown mode", () => {
 });
 
 test("the LAN launcher reserves both gateway ports for direct serving", () => {
-  const env = { ...process.env, PI_WEB_ALLOW_UNAUTHENTICATED: "1" };
+  const env = {
+    ...process.env,
+    PI_WEB_ALLOW_UNAUTHENTICATED: "1",
+    PI_WEB_GATEWAY_PORT: "30141",
+    PI_WEB_GATEWAY_NEXT_PORT: "30142",
+  };
   for (const port of ["30141", "30142"]) {
     const result = spawnSync(process.execPath, ["scripts/lan-server.mjs", "start", "--port", port], {
       env,
