@@ -174,7 +174,7 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
       // viewer opens it: the buffer on the desktop, the rendered document on the web, and
       // the file's own view for a file with neither. A view written here is a claim the
       // reader never made, and with the read view switched off (`SOURCE_VIEW_ENABLED`) a
-      // hard-coded `"source"` is the one answer that opens a view the app no longer shows.
+      // a hard-coded view can outlive the shell default.
       next.initialDisplayMode = undefined;
       next.viewerState = {
         displayMode: defaultFileDisplayModeForPath(tab.filePath),
