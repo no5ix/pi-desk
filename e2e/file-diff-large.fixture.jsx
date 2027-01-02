@@ -226,7 +226,7 @@ window.__report = () => ({
   inserts: document.querySelectorAll(".monaco-diff-editor .line-insert").length,
   deletes: document.querySelectorAll(".monaco-diff-editor .line-delete").length,
   // The removed read-only renderer must never be mounted alongside the Diff editor.
-  sourceRows: document.querySelectorAll(".file-source-view, .file-source-line").length,
+  legacyRendererNodes: document.querySelectorAll(".file-source-view, .file-source-line").length,
   // And the other way the answer went missing: a refusal, or the empty state, on
   // a file the repository says is modified.
   diffDenied: document.querySelectorAll(".file-diff-denied, .file-diff-empty").length,
