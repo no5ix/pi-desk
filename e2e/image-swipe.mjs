@@ -199,7 +199,14 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
     const loneBox = await page.locator(".image-preview-image").boundingBox();
     await page.mouse.click(Math.round(loneBox.x + loneBox.width / 2), Math.round(loneBox.y + loneBox.height / 2));
     await page.waitForTimeout(260);
-    assert.equal((await page.evaluate(read)).open, false, `${name}: a lone picture closes on a tap too`);
+    assert.equal((await page.evaluate(read)).open, false, \`${name}: a lone picture closes on a tap too\`);
+
+    // Clicking the preview surface away from the image also dismisses the dialog.
+    await page.locator(".markdown-body [data-image-preview-src]").click();
+    await page.waitForTimeout(260);
+    await page.locator(".image-preview-dialog").click({ position: { x: 8, y: 8 } });
+    await page.waitForTimeout(260);
+    assert.equal((await page.evaluate(read)).open, false, \`${name}: clicking anywhere in the preview closes it\`);
 
     await context.close();
   }
