@@ -34,7 +34,7 @@ test("LAN gateway delegates page authentication to Next but protects control end
   assert.match(source, /checkNetworkExposure\(HOSTNAME\)/);
   assert.match(source, /authorize: \(\) => true/);
   assert.match(gatewaySource, /isLoopbackPeer\(request\)/);
-  assert.match(gatewaySource, /Gateway status is available only to local clients/);
+  assert.match(gatewaySource, /Gateway status requires an authenticated local request/);
   assert.match(gatewaySource, /Stopping Next\.js is available only to local clients/);
   assert.match(gatewaySource, /Gateway shutdown requires an authenticated local request/);
 });

@@ -107,6 +107,7 @@ const nextPort = next.address().port;
 // The gateway starts Next.js on demand; a listener on its Next port means one is already running,
 // so this fake is the whole upstream and no launcher is spawned.
 process.env.PI_WEB_GATEWAY_NEXT_PORT = String(nextPort);
+process.env.PI_WEB_GATEWAY_SHUTDOWN_TOKEN = "test-gateway-shutdown-token";
 process.env.PI_WEB_DISABLE_TAILSCALE_SERVE = "1";
 const gateway = await startRemoteGateway({
   cwd: ${JSON.stringify(repoRoot)},
@@ -232,7 +233,7 @@ test("a websocket client that resets its connection does not end the gateway pro
       "an owned socket must never reach the crash policy: " + gateway.output());
 
     const survivor = client(gateway.port);
-    survivor.send("GET / HTTP/1.1\r\nHost: 127.0.0.1:" + String(gateway.port) + "\r\n\r\n");
+    survivor.send("GET / HTTP/1.1\r\nHost: 127.0.0.1:" + String(gateway.port) + "\r\nX-Pi-Gateway-Shutdown-Token: test-gateway-shutdown-token\r\n\r\n");
     for (let attempt = 0; attempt < 60; attempt += 1) {
       if (survivor.text().includes("next-ok")) break;
       await sleep(50);

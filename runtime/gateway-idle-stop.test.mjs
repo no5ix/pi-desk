@@ -156,7 +156,7 @@ async function withGateway(env, run) {
 
   const status = async () => {
     const probe = client(ready.gatewayPort);
-    probe.send("GET /__gateway/status HTTP/1.1\r\nHost: 127.0.0.1:" + String(ready.gatewayPort) + "\r\n\r\n");
+    probe.send("GET /__gateway/status HTTP/1.1\r\nHost: 127.0.0.1:" + String(ready.gatewayPort) + "\r\nX-Pi-Gateway-Shutdown-Token: test-gateway-shutdown-token\r\n\r\n");
     const deadline = Date.now() + 5_000;
     let body = "";
     while (Date.now() < deadline) {

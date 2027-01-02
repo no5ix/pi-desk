@@ -693,7 +693,8 @@ export async function stopOwnedHostGateway({ cwd, env = process.env }) {
   let status = null;
   let legacyPid = null;
   try {
-    status = await requestGateway(port, "GET", "/__gateway/status");
+    const token = gatewayShutdownToken(cwd, env);
+    status = await requestGateway(port, "GET", "/__gateway/status", 1500, { "x-pi-gateway-shutdown-token": token });
   } catch {
     // A gateway predating the status route can still be identified by its exact script path and
     // working directory. If it cannot be proven, leave the listener untouched.
@@ -730,7 +731,6 @@ export async function stopOwnedHostGateway({ cwd, env = process.env }) {
       if (error?.code !== "ESRCH") throw error;
     }
   } else {
-    const token = gatewayShutdownToken(cwd, env);
     if (!token) {
       // A status response proves which checkout owns the port, but it is not a shutdown
       // credential. Fall back to the exact legacy process identity rather than sending an
@@ -1349,7 +1349,7 @@ export function gatewayPortFor(env = process.env) {
 }
 
 /** Ask the local runtime-owned gateway to stop only the Next.js child it launched. */
-export function stopNextServer(timeoutMs = 5000, env = process.env) {
+export function stopNextServer(timeoutMs = 5000, env = process.env, cwd = process.cwd()) {
   return new Promise((resolvePromise, reject) => {
     const port = gatewayPortFor(env);
     const request = http.request({
@@ -1357,7 +1357,7 @@ export function stopNextServer(timeoutMs = 5000, env = process.env) {
       port,
       path: "/__gateway/stop-next",
       method: "POST",
-      headers: { connection: "close" },
+      headers: { connection: "close", "x-pi-gateway-shutdown-token": gatewayShutdownToken(cwd, env) },
     }, (response) => {
       const chunks = [];
       response.on("data", (chunk) => chunks.push(chunk));
@@ -1411,7 +1411,7 @@ export function stopNextServer(timeoutMs = 5000, env = process.env) {
 export async function stopNextServerForCheckout(options = {}) {
   const cwd = options.cwd ?? process.cwd();
   const env = options.env ?? process.env;
-  const gatewayStop = options.gatewayStop ?? ((opts) => stopNextServer(opts.timeoutMs, opts.env));
+  const gatewayStop = options.gatewayStop ?? ((opts) => stopNextServer(opts.timeoutMs, opts.env, opts.cwd));
   try {
     const result = await gatewayStop({ cwd, env, timeoutMs: options.gatewayTimeoutMs });
     return { ...result, via: "gateway" };

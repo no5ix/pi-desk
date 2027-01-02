@@ -175,6 +175,16 @@ function isLoopbackPeer(request: IncomingMessage): boolean {
   return peer === "127.0.0.1" || peer === "::1" || peer.startsWith("::ffff:127.");
 }
 
+function gatewayControlAuthorized(request: IncomingMessage): boolean {
+  if (!isLoopbackPeer(request) || !isLocalRequest(toWebRequest(request))) return false;
+  const expectedToken = process.env.PI_WEB_GATEWAY_SHUTDOWN_TOKEN;
+  const suppliedToken = request.headers["x-pi-gateway-shutdown-token"];
+  if (!expectedToken || typeof suppliedToken !== "string") return false;
+  const expected = Buffer.from(expectedToken);
+  const supplied = Buffer.from(suppliedToken);
+  return expected.length === supplied.length && timingSafeEqual(expected, supplied);
+}
+
 function authorized(request: IncomingMessage): boolean {
   try {
     const webRequest = toWebRequest(request);
@@ -512,8 +522,8 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
       return;
     }
     if (request.method === "GET" && request.url?.split("?")[0] === "/__gateway/status") {
-      if (!isLoopbackPeer(request)) {
-        sendError(response, 403, "Gateway status is available only to local clients");
+      if (!gatewayControlAuthorized(request)) {
+        sendError(response, 403, "Gateway status requires an authenticated local request");
         return;
       }
       void portOpen(nextPort).then((nextAvailable) => {
@@ -589,8 +599,8 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
     }
 
     if (request.method === "POST" && request.url?.split("?")[0] === "/__gateway/stop-next") {
-      if (!isLoopbackPeer(request)) {
-        sendError(response, 403, "Stopping Next.js is available only to local clients");
+      if (!gatewayControlAuthorized(request)) {
+        sendError(response, 403, "Stopping Next.js requires an authenticated local request");
         return;
       }
       void (async () => {
