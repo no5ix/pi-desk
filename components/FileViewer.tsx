@@ -3573,7 +3573,7 @@ function TextFileViewer({
               >
                 <MentionIcon size={14} />
               </button>
-            )}}
+            )}
             {/* Word wrap is the view's switch for any text the tab shows, not the read
                 view's: the editor honours it too (`CodeEditor`'s `wordWrap`), and a long
                 line in a narrow panel is the same problem while typing as while reading. */}
