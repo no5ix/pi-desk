@@ -7,11 +7,11 @@
 // the words `File Mode`, a caret, and the views in a list whose rows carry these same marks. The
 // words stay where they are used: a row's label, its tooltip, and its accessible name.
 //
-// **One drawing, every place.** The `File Mode` button and its list, and the artifact panel's
-// Source/Preview pair, render these paths, so one view never has two marks ten pixels apart.
+// **One drawing, every place.** The `File Mode` button and its list share these paths. The artifact panel keeps its separate
+// Source/Preview controls.
 //
 // The marks:
-////  - `preview` — the eye: the file rendered.
+//  - `preview` — the eye: the file rendered.
 //  - `diff` — a minus row above a plus row: the lines a change took out and put in.
 //  - `edit` — the pencil: the buffer is typed in.
 //
@@ -48,7 +48,7 @@ export const SAVE_DISK = [
 export type FileViewModeGlyph = "preview" | "diff" | "edit";
 
 interface GlyphProps {
-  /** Pixel box. The header's strip and a header's other controls share 14px; a caller
+  /** Pixel box. The header's mode button and its other controls share 14px; a caller
    *  in a taller row passes its own. */
   size?: number;
   strokeWidth?: number;
