@@ -1,4 +1,3 @@
-import { getFileExt } from "./file-types.ts";
 
 export type FileViewerDisplayMode = "preview" | "diff";
 
@@ -7,8 +6,6 @@ export interface FileViewerState {
   scrollTop: number;
   scrollLeft: number;
 }
-
-const PREVIEW_FIRST_EXTENSIONS = new Set(["md", "mdx", "html", "htm"]);
 
 export function defaultFileDisplayModeForPath(filePath?: string): FileViewerDisplayMode {
   return "preview";
