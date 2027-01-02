@@ -232,7 +232,7 @@ test("npm run dev:lan and start:lan take the requested port, and start keeps the
     PI_WEB_GATEWAY_NEXT_PORT: "30142",
   };
 
-  const dev = spawnSync(process.execPath, ["scripts/lan-server.mjs", "dev", "-p", "30169"], {
+  const dev = spawnSync(process.execPath, ["scripts/lan-server.mjs", "dev", "-p", "30169", "--no-runtime"], {
     cwd: dir, encoding: "utf8", timeout: 30_000, env,
   });
   assert.equal(dev.status, 0, dev.stderr);
@@ -242,7 +242,7 @@ test("npm run dev:lan and start:lan take the requested port, and start keeps the
   assert.equal(portFlags(devArgv), 1, JSON.stringify(devArgv));
   assert.equal(devArgv[devArgv.indexOf("-p") + 1], "30169", JSON.stringify(devArgv));
 
-  const start = spawnSync(process.execPath, ["scripts/lan-server.mjs", "start", "-p", "30170"], {
+  const start = spawnSync(process.execPath, ["scripts/lan-server.mjs", "start", "-p", "30170", "--no-runtime"], {
     cwd: dir, encoding: "utf8", timeout: 30_000, env,
   });
   assert.equal(start.status, 0, start.stderr);
