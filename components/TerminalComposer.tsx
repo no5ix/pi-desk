@@ -52,17 +52,11 @@ interface Props {
   onField?: (field: HTMLInputElement | null) => void;
 }
 
-// The module imports React's `PointerEvent` type for the Send button's handlers, so the DOM
-// event types the touch listeners receive are named apart from it.
-type NativePointerEvent = globalThis.PointerEvent;
-type NativeTouchEvent = globalThis.TouchEvent;
-
 export function TerminalComposer({ onSend, activate, onField }: Props) {
   const { t } = useI18n();
   const fieldId = useId();
   const [text, setText] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const formRef = useRef<HTMLFormElement>(null);
 
   // The row's field is what the shell's tab publishes, so the tap that opens the tab can
   // focus it *inside* the gesture — the only way iOS raises a keyboard.
@@ -73,37 +67,39 @@ export function TerminalComposer({ onSend, activate, onField }: Props) {
     return () => onField?.(null);
   }, [onField]);
 
-  // iOS opens a keyboard for a focus that **moves** to an editable field and opens nothing for
-  // a field that is already the active element. The auto-activation below makes this row the
-  // active element, so the tap that follows it needs the same two-gesture dance the terminal
-  // surface uses (`components/TerminalPanel.tsx`): the finger-down lets the field go and the
-  // finger-up takes it back, and the lift is a real focus move. Without this, activating the
-  // tab on open would leave the row focused-with-no-keyboard and every later tap on it inert —
-  // the exact regression the phone terminal was rebuilt to escape.
+  // Keep this as a normal native text field. Never blur it on pointerdown/touchstart:
+  // iOS uses that same gesture to select text and show its native Paste menu.
+  //
+  // Keyboard recovery is separate from editing gestures. When the virtual keyboard has
+  // been open and the visual viewport expands again, iOS may have dismissed the keyboard
+  // without blurring the input. Clear that stale focus after dismissal so the next tap
+  // is a fresh focus. A long-press does not expand the viewport and never enters this path.
+  const keyboardWasOpenRef = useRef(false);
   useEffect(() => {
-    const form = formRef.current;
-    const field = inputRef.current;
-    if (!form || !field) return;
-    const isTouch = (event: NativePointerEvent | NativeTouchEvent) =>
-      !(event instanceof globalThis.PointerEvent) || event.pointerType === "touch";
-    const release = (event: NativePointerEvent | NativeTouchEvent) => {
-      if (!isTouch(event)) return;
-      if (field.ownerDocument.activeElement === field) field.blur();
+    if (!isTouchFocusDevice()) return;
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+
+    const keyboardIsOpen = () => window.innerHeight - viewport.height > 120;
+    keyboardWasOpenRef.current = keyboardIsOpen();
+
+    const recoverFocusAfterKeyboardDismissal = () => {
+      const keyboardIsOpenNow = keyboardIsOpen();
+      if (
+        keyboardWasOpenRef.current &&
+        !keyboardIsOpenNow &&
+        inputRef.current?.ownerDocument.activeElement === inputRef.current
+      ) {
+        inputRef.current.blur();
+      }
+      keyboardWasOpenRef.current = keyboardIsOpenNow;
     };
-    const raise = (event: NativePointerEvent | NativeTouchEvent) => {
-      if (isTouch(event)) field.focus();
-    };
-    // The capture phase, because the button's own `pointerdown` is prevented and the row must
-    // see the finger before its children do.
-    form.addEventListener("pointerdown", release, true);
-    form.addEventListener("touchstart", release, true);
-    form.addEventListener("touchend", raise, true);
-    form.addEventListener("pointerup", raise, true);
+
+    viewport.addEventListener("resize", recoverFocusAfterKeyboardDismissal);
+    window.addEventListener("resize", recoverFocusAfterKeyboardDismissal);
     return () => {
-      form.removeEventListener("pointerdown", release, true);
-      form.removeEventListener("touchstart", release, true);
-      form.removeEventListener("touchend", raise, true);
-      form.removeEventListener("pointerup", raise, true);
+      viewport.removeEventListener("resize", recoverFocusAfterKeyboardDismissal);
+      window.removeEventListener("resize", recoverFocusAfterKeyboardDismissal);
     };
   }, []);
 
@@ -116,7 +112,10 @@ export function TerminalComposer({ onSend, activate, onField }: Props) {
     if (activatedRef.current === token) return;
     activatedRef.current = token;
     if (token === 0) return;
-    inputRef.current?.focus();
+    // On touch devices, focus belongs to the actual opening tap (the panel-toggle path).
+    // A deferred programmatic focus can leave iOS with a focused field but no keyboard.
+    // Other devices retain automatic activation.
+    if (!isTouchFocusDevice()) inputRef.current?.focus();
   }, [activate]);
 
   const send = useCallback(() => {
@@ -142,7 +141,7 @@ export function TerminalComposer({ onSend, activate, onField }: Props) {
   };
 
   return (
-    <form className="terminal-composer" ref={formRef} onSubmit={submit}>
+    <form className="terminal-composer" onSubmit={submit}>
       <label className="terminal-composer-label" htmlFor={fieldId}>
         {t("terminal.commandLabel")}
       </label>
