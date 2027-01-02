@@ -109,6 +109,8 @@ const read = () => {
     // their pixels, and their data URLs share a long prefix.
     picture: image.getAttribute("alt"),
     cursor: getComputedStyle(image).cursor,
+    trackTransition: getComputedStyle(dialog.querySelector(".image-preview-track")).transitionDuration,
+    trackTransform: getComputedStyle(dialog.querySelector(".image-preview-track")).transform,
     countPlate: plate(dialog.querySelector(".image-preview-count")),
     closePlate: plate(dialog.querySelector(".image-preview-close")),
     buttons: [...dialog.querySelectorAll(".image-preview-swipe-button")].map((button) => ({
@@ -155,7 +157,9 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
     const to = Math.round(box.x + 24);
 
     await page.evaluate(drag, { x1: from, y1: y, x2: to, y2: y, pointerType: "touch" });
-    await page.waitForTimeout(260);
+    const duringSwipe = await page.evaluate(read);
+    assert.notEqual(duringSwipe.trackTransition, "0s", "the image track has a real transform transition");
+    await page.waitForTimeout(300);
     const swiped = await page.evaluate(read);
     assert.equal(swiped.label, "2 / 3", `a swipe turns the page (${swiped.label})`);
     assert.equal(swiped.picture, "second picture", "and the picture on screen is the next one");
@@ -214,7 +218,7 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
     await page.mouse.wheel(120, 0);
     await page.mouse.wheel(80, 0);
     await page.mouse.wheel(60, 0);
-    await page.waitForTimeout(340);
+    await page.waitForTimeout(420);
     const flicked = await page.evaluate(read);
     assert.equal(flicked.label, "2 / 3", `one flick turns one page (${flicked.label})`);
 

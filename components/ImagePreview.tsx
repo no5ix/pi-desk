@@ -40,6 +40,9 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
   const swipeRef = useRef<{ x: number; y: number; id: number } | null>(null);
   const swipedRef = useRef(false);
   const wheelRef = useRef({ acc: 0, at: 0 });
+  const [transitionDirection, setTransitionDirection] = useState<-1 | 0 | 1>(0);
+  const isAnimatingRef = useRef(false);
+  const transitionTimerRef = useRef<number | null>(null);
 
   /** The previews this one travels with: the gallery container if there is one, the
    *  rendered document a markdown image sits in, and otherwise the row it stands in.
@@ -84,34 +87,65 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
   }, [open]);
 
   const openPreview = () => {
+    if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
+    transitionTimerRef.current = null;
+    isAnimatingRef.current = false;
+    setTransitionDirection(0);
+    wheelRef.current = { acc: 0, at: 0 };
     setGallery(collectGallery());
     setOpen(true);
   };
 
   const closePreview = () => {
+    if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
+    transitionTimerRef.current = null;
+    isAnimatingRef.current = false;
+    swipeRef.current = null;
+    setTransitionDirection(0);
     if (dialogRef.current?.open) dialogRef.current.close();
     setOpen(false);
   };
 
   const count = gallery.length;
   const current = gallery[Math.min(index, count - 1)] ?? { src, alt };
+  const previous = gallery[(index - 1 + count) % count] ?? current;
+  const next = gallery[(index + 1) % count] ?? current;
 
-  const step = useCallback((delta: number) => {
-    setIndex((value) => {
-      if (count < 2) return value;
-      // The images of a turn are a ring: swiping past the last one arrives at the first.
-      return (value + delta + count) % count;
-    });
+  // One controller arbitrates every navigation source. The ref locks synchronously,
+  // before React has rendered the transition state, so a burst of events cannot queue
+  // multiple index changes against the same frame.
+  const finishTransition = useCallback((direction: -1 | 1) => {
+    if (!isAnimatingRef.current) return;
+    isAnimatingRef.current = false;
+    if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
+    transitionTimerRef.current = null;
+    setIndex((value) => (value + direction + count) % count);
+    setTransitionDirection(0);
   }, [count]);
 
-  // A trackpad sends wheel events in a momentum burst; the horizontal intent is
-  // summed, one page is turned per burst, and the rest of the burst is ignored.
+  const step = useCallback((delta: number) => {
+    if (count < 2 || isAnimatingRef.current) return;
+    const direction: -1 | 1 = delta < 0 ? -1 : 1;
+    isAnimatingRef.current = true;
+    setTransitionDirection(direction);
+    // transitionend is the primary completion signal. This fallback handles browsers
+    // that suppress it (for example when reduced motion changes during the transition).
+    transitionTimerRef.current = window.setTimeout(() => finishTransition(direction), 360);
+  }, [count, finishTransition]);
+
+  useEffect(() => () => {
+    if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
+  }, []);
+
+  // Trackpad momentum is one gesture, not a stream of page turns. The cooldown
+  // covers the full momentum tail, while the shared transition lock also arbitrates
+  // wheel input against pointer and keyboard navigation.
   useEffect(() => {
     if (!open) return;
     const dialog = dialogRef.current;
     if (!dialog) return;
     const onWheel = (event: WheelEvent) => {
-      if (count < 2) return;
+      if (count < 2 || isAnimatingRef.current) return;
       if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
       const now = Date.now();
       if (now - wheelRef.current.at < WHEEL_COOLDOWN_MS) {
@@ -120,8 +154,9 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
       }
       wheelRef.current.acc += event.deltaX;
       if (Math.abs(wheelRef.current.acc) < WHEEL_STEP_PX) return;
-      step(wheelRef.current.acc > 0 ? 1 : -1);
+      const direction = wheelRef.current.acc > 0 ? 1 : -1;
       wheelRef.current = { acc: 0, at: now };
+      step(direction);
     };
     dialog.addEventListener("wheel", onWheel, { passive: true });
     return () => dialog.removeEventListener("wheel", onWheel);
@@ -141,24 +176,42 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
   }, [open, gallery, index, count]);
 
   const onPointerDown = (event: React.PointerEvent<HTMLDialogElement>) => {
-    if (event.pointerType === "mouse") return;
+    if (event.pointerType === "mouse" || !event.isPrimary || swipeRef.current || isAnimatingRef.current) return;
     swipeRef.current = { x: event.clientX, y: event.clientY, id: event.pointerId };
     swipedRef.current = false;
+    // Capture keeps the matching release associated with this gesture if the finger
+    // leaves the image. Synthetic test events and a few embedded browsers may reject it.
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // The dialog still receives the bubbling pointerup in those environments.
+    }
   };
 
   const onPointerUp = (event: React.PointerEvent<HTMLDialogElement>) => {
     const start = swipeRef.current;
-    swipeRef.current = null;
     if (!start || start.id !== event.pointerId) return;
+    swipeRef.current = null;
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    } catch {
+      // Capture may already have been released by the browser.
+    }
+    if (!event.isPrimary) return;
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
     if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-    // The engine sends a click after a finger's release, and the swipe lands on the
-    // image: the mark says that click is the end of a swipe, not a tap. It is cleared
-    // as soon as the click has been answered, so the next tap closes the overlay.
+    // The browser dispatches a click after pointerup. Consume that click so a swipe
+    // cannot also be interpreted as the image's tap-to-close gesture.
     swipedRef.current = true;
     window.setTimeout(() => { swipedRef.current = false; }, 0);
     step(dx < 0 ? 1 : -1);
+  };
+
+  const onPointerCancel = (event: React.PointerEvent<HTMLDialogElement>) => {
+    if (swipeRef.current?.id === event.pointerId) swipeRef.current = null;
   };
 
   const onImageClick = () => {
@@ -235,19 +288,39 @@ export function ImagePreview({ src, alt = "", children, className, style }: Imag
           onKeyDown={onKeyDown}
           onPointerDown={onPointerDown}
           onPointerUp={onPointerUp}
-          onPointerCancel={() => { swipeRef.current = null; }}
+          onPointerCancel={onPointerCancel}
+          onLostPointerCapture={onPointerCancel}
           onClick={(event) => {
             if (event.target === event.currentTarget) closePreview();
           }}
         >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            key={current.src}
-            className="image-preview-image"
-            src={current.src}
-            alt={current.alt}
-            onClick={onImageClick}
-          />
+          <div className="image-preview-stage">
+            <div
+              className="image-preview-track"
+              data-transitioning={transitionDirection !== 0}
+              data-direction={transitionDirection}
+              onTransitionEnd={(event) => {
+                if (event.target === event.currentTarget && event.propertyName === "transform" && transitionDirection !== 0) {
+                  finishTransition(transitionDirection);
+                }
+              }}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img className="image-preview-neighbor" src={previous.src} alt="" aria-hidden="true" draggable={false}/>
+              {/* Keep the current image as the named, clickable center slide. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                className="image-preview-image"
+                data-image-preview-current
+                src={current.src}
+                alt={current.alt}
+                onClick={onImageClick}
+                draggable={false}
+              />
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img className="image-preview-neighbor" src={next.src} alt="" aria-hidden="true" draggable={false}/>
+            </div>
+          </div>
           {counter && (
             <span className="image-preview-count" aria-live="polite">{counter}</span>
           )}
