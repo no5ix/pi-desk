@@ -4,6 +4,7 @@ import test from "node:test";
 
 const source = await readFile(new URL("./FileViewer.tsx", import.meta.url), "utf8");
 const demoSource = await readFile(new URL("../demo/components/FileViewer.tsx", import.meta.url), "utf8");
+const artifactView = await readFile(new URL("./ArtifactView.tsx", import.meta.url), "utf8");
 const state = await readFile(new URL("../lib/file-viewer-state.ts", import.meta.url), "utf8");
 const menu = await readFile(new URL("./FileViewModeMenu.tsx", import.meta.url), "utf8");
 const icons = await readFile(new URL("./FileViewModeIcons.tsx", import.meta.url), "utf8");
@@ -27,9 +28,10 @@ test("the file mode model and menu expose only Preview, Diff, and Edit", () => {
   assert.doesNotMatch(menu, /Source/);
   assert.match(icons, /FileViewModeGlyph = "preview" \| "diff" \| "edit"/);
   assert.match(icons, /mode: FileViewModeGlyph/);
-  assert.match(icons, /ArtifactSourceIcon/);
-  assert.doesNotMatch(icons, /mode === ["\x27]source["\x27]/);
+  assert.doesNotMatch(icons, /ArtifactSourceIcon|artifact-source|SOURCE_CHEVRONS|mode === ["\x27]source["\x27]/);
   assert.doesNotMatch(menu, /mode: ["\x27]source["\x27]/);
+  assert.doesNotMatch(artifactView, /showSource|sourceVisible|i18n\.source|FileViewModeIcon/);
+  assert.match(artifactView, /const showCode = held \|\| \(generating && !streaming\) \|\| !previewable/);
 });
 
 test("the demo keeps ordinary text files readable without a Source mode", () => {
