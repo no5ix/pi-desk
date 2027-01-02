@@ -266,6 +266,7 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
   const liveRequests = new Set<() => void>();
   let closed = false;
   let shutdownRequested = false;
+  let shutdownStarted = false;
   const sockets = new Set<Socket>();
 
   const clearIdleTimer = () => {
@@ -536,11 +537,17 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
         return;
       }
       shutdownRequested = true;
+      const beginShutdown = () => {
+        if (shutdownStarted) return;
+        shutdownStarted = true;
+        void closeGateway().catch((error) => log("gateway shutdown failed: " +
+          (error instanceof Error ? error.message : String(error)), "ERROR"));
+      };
       response.writeHead(202, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-      response.once("finish", () => {
-        // Do not destroy the connection carrying the acknowledgement before Node flushes it.
-        void closeGateway().catch((error) => log("gateway shutdown failed: " + (error instanceof Error ? error.message : String(error)), "ERROR"));
-      });
+      // Finish is the normal path; close also handles a caller that disconnects before the
+      // acknowledgement can be flushed, avoiding a permanently half-closed gateway.
+      response.once("finish", beginShutdown);
+      response.once("close", beginShutdown);
       response.end(JSON.stringify({ stopping: true }));
       return;
     }
