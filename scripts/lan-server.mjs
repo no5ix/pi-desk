@@ -65,7 +65,7 @@ try {
   const gateway = await stopOwnedHostGateway({ cwd: root });
   if (gateway.stopped) console.log(`[pi-web] stopped this checkout's host gateway on port ${String(gateway.port)} for direct LAN serving`);
   else if (gateway.unidentified) fail(`found a legacy gateway on port ${String(gateway.port)} but could not prove its ownership; refusing to start another web server`);
-  else if (gateway.foreign) console.warn(`[pi-web] left port ${String(gateway.port)} untouched because its listener belongs to another checkout`);
+  else if (gateway.foreign) console.warn(`[pi-web] left port ${String(gateway.port)} untouched because its listener did not identify itself as this checkout's gateway`);
 } catch (error) {
   fail(`could not stop this checkout's host gateway safely: ${error instanceof Error ? error.message : String(error)}`);
 }
