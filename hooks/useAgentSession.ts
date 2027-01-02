@@ -4804,7 +4804,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         && Boolean(newSessionCwd)
         && readSendLaterDockIds(newSessionCwd).includes(event.taskId);
       if (!ownsExistingConversation && !ownsFolderPage) return;
-      if (agentRunningRef.current || bashRunningRef.current) return;
+      // This hook has one optimistic-message slot. A prior timer-started delivery may
+      // already have put its row in the transcript while its real user entry is still in
+      // flight. Do not let a later Send Later overwrite that slot: the earlier delivery
+      // would then fail to replace its own row and would be appended as a duplicate.
+      if (agentRunningRef.current || bashRunningRef.current
+        || optimisticPendingMessageRef.current !== null
+        || optimisticUserMessageKeyRef.current !== null) return;
       if (automaticScheduledPresentationRef.current.has(event.runId)
         || automaticScheduledPreparationRequestsRef.current.has(event.runId)) return;
       automaticScheduledPreparationRequestsRef.current.add(event.runId);
@@ -4821,6 +4827,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           || (task.targetSessionId && task.targetSessionId !== event.sessionId)
           || agentRunningRef.current
           || bashRunningRef.current
+          || optimisticPendingMessageRef.current !== null
+          || optimisticUserMessageKeyRef.current !== null
           || automaticScheduledPresentationRef.current.has(event.runId)) {
           automaticScheduledPreparationRequestsRef.current.delete(event.runId);
           return;
