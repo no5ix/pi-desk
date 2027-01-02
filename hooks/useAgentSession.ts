@@ -4042,11 +4042,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (gate) gate.resolve();
   }, []);
 
-  // A Send Later prompt from the moment of the click (the composer has cleared and folded)
-  // until the scheduler's create answers. The send-later dock renders this prompt's waiting
-  // row in the slot the real card occupies, so acceptance replaces the row in place: the
-  // prompt is visibly travelling from the box to the schedule the whole way, never hidden
-  // behind a session birth.
+  // A Send Later prompt from the moment its dock entrance is armed until the scheduler's
+  // create answers. On a new-session page the session transition happens first; then the dock
+  // renders this prompt's waiting row in the slot the real card occupies, so acceptance
+  // replaces the row in place and the prompt visibly travels from the composer into the schedule.
   const [sendLaterOptimistic, setSendLaterOptimistic] = useState<
     { key: string; prompt: string; images: AttachedImage[]; atMs: number } | null
   >(null);
