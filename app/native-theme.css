@@ -15448,19 +15448,10 @@ html.native-desktop :is(
 .send-later-pending-pill {
   cursor: pointer;
 }
-/* The row for a Send Later prompt whose create has not answered: the moment is said
- * as the real card says it, and the dot breathes for the request in flight. */
-.send-later-pending-creating-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  flex-shrink: 0;
-  animation: agent-run-pulse 1.6s var(--ease-native) infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .send-later-pending-creating-dot { animation: none; }
-}
+/* The row for a Send Later prompt whose create has not answered says the moment exactly as
+ * the real card says it, and nothing more: the dot that used to breathe on the pill after
+ * "in 1 h" read as a stray bullet the reader asked gone. The row's shape - the plate set at
+ * full ink, disabled, in-flight - is the whole sign. */
 /* The Creating row's three plates wear their FINAL ink from the first beat. They are
  * disabled behaviourally - no press may reach a task that has no id yet - but the plain
  * disabled fade to 0.5 painted them shallow at the click and deepened them about a second

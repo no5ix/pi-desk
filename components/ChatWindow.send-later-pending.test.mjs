@@ -213,6 +213,10 @@ test("the Send click shows the pill, the time and the three actions in one beat;
   const ink = cssRule(css, ".send-later-pending-creating .composer-send-later-action:disabled");
   assert.match(ink, /opacity: 1/, "the plates appear at their final ink");
   assert.match(ink, /cursor: default/, "the disable rides the attribute and the cursor, not the ink");
+  // No dot: the breathing dot on the pill after "in 1 h" read as a stray bullet and the
+  // reader asked it gone - the plate shape is the whole in-flight sign.
+  assert.ok(!creating.includes("send-later-pending-creating-dot"), "the Creating pill carries no dot");
+  assert.ok(!css.includes("send-later-pending-creating-dot"), "the dot rule is gone from the sheet");
 });
 
 function cssRule(haystack, selector) {

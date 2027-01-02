@@ -782,8 +782,10 @@ export function SendLaterPendingCard({
  * composer has cleared and folded, the prompt is animating into THIS row, and the create
  * response replaces the row with the real `SendLaterPendingCard` in the same slot. The row
  * shows the task's FULL shape from the first beat — the pill and the three round plates —
- * with the plates disabled (there is no task to send now, edit, cancel, or reschedule yet)
- * and the dot as the breath of a create that has not come back. The old row carried the
+ * with the plates disabled (there is no task to send now, edit, cancel, or reschedule yet).
+ * The create in flight is marked by that shape alone: the dot that used to breathe on the
+ * pill after "in 1 h" read as a stray bullet and is gone, by the reader's word.
+ * The old row carried the
  * pill alone, so the buttons appeared only when the response landed, about a second after
  * the click and on a second flight; the reader's ask is that the message, the time and the
  * buttons show up at the same time, on one animation. The swap keeps that shape (the real
@@ -811,7 +813,6 @@ export function SendLaterCreatingCard({ prompt, images, atMs, locale }: {
           <ClockIcon size={12} strokeWidth={1.9} />
           <span className="composer-send-later-pill-time">{label}</span>
           <span className="composer-send-later-pill-relative">{formatSendLaterRelative(atMs)}</span>
-          <span className="send-later-pending-creating-dot" aria-hidden="true" />
         </span>
         {/* The task's shape from the first beat: the same three plates the real card wears,
             disabled — the task has no id yet, so no press can reach it. They appear WITH the
