@@ -47,11 +47,9 @@ const configuredPort = (value, fallback) => {
 // take over that same port; moving it would strand the existing HTTPS mapping. The
 // gateway's on-demand Next port remains reserved for the gateway architecture.
 const gatewayPort = configuredPort(process.env.PI_WEB_GATEWAY_PORT, 30141);
-const gatewayNextPort = configuredPort(process.env.PI_WEB_GATEWAY_NEXT_PORT, 30142);
-const reservedGatewayPorts = new Set([gatewayNextPort]);
-if (requestedPort !== undefined && reservedGatewayPorts.has(Number(requestedPort))) {
-  fail(`Port ${requestedPort} is reserved for the host gateway. Choose a different direct LAN port.`);
-}
+// Keep the configured Tailscale Serve entry point as the automatic starting port. The
+// allocator itself detects occupied listeners and walks forward; explicit --port values
+// are never rewritten or rejected based on gateway defaults.
 const lanStartPort = gatewayPort;
 
 let nextBin;
