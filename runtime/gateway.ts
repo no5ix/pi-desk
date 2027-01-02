@@ -558,7 +558,9 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
         shutdownFallback = setTimeout(beginShutdown, 1_500);
         shutdownFallback.unref?.();
       });
-      response.once("close", beginShutdown);
+      response.once("close", () => {
+        if (!response.writableFinished) beginShutdown();
+      });
       response.end(JSON.stringify({ stopping: true }));
       return;
     }
