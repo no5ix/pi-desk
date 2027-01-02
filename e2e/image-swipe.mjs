@@ -224,19 +224,19 @@ for (const [name, browserType] of [["chromium", chromium], ["webkit", webkit]]) 
     await page.mouse.wheel(120, 0);
     await page.mouse.wheel(80, 0);
     await page.mouse.wheel(60, 0);
-    // Momentum can outlast the 240ms animation. These late, smaller events still
-    // belong to the original flick and must not become a second page turn.
-    await page.waitForTimeout(390);
+    // The momentum tail continues after the animation and must not become a second
+    // page turn, even though the next deliberate flick should be accepted promptly.
+    await page.waitForTimeout(120);
     await page.mouse.wheel(35, 0);
     await page.waitForTimeout(80);
     await page.mouse.wheel(35, 0);
-    // The momentum tail is still locked before the quiet window expires.
-    await page.waitForTimeout(180);
+    // The momentum tail is still locked before the 180ms quiet window expires.
+    await page.waitForTimeout(140);
     const flicked = await page.evaluate(read);
     assert.equal(flicked.label, "2 / 3", `one flick turns one page even with a late momentum tail (${flicked.label})`);
 
-    // A full-sized flick is accepted after a short pause, while small momentum events remain locked.
-    await page.waitForTimeout(80);
+    // A new flick is accepted as soon as the event stream has been quiet for 180ms.
+    await page.waitForTimeout(60);
     await page.mouse.wheel(120, 0);
     await page.waitForTimeout(560);
     const wrapped = await page.evaluate(read);
