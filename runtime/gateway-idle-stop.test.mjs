@@ -326,7 +326,7 @@ test("a run in progress defers the stop instead of cutting the page's streams", 
 
 
 test("a local shutdown request closes the gateway and its owned Next.js without stopping the runtime", async () => {
-  await withGateway({ PI_WEB_GATEWAY_IDLE_TIMEOUT_MS: "0", PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS: "0" }, async (gw) => {
+  await withGateway({ PI_WEB_GATEWAY_IDLE_TIMEOUT_MS: "60000", PI_WEB_GATEWAY_ACTIVITY_TIMEOUT_MS: "60000" }, async (gw) => {
     assert.match(await gw.request(), /stub-next/);
     assert.equal(await gw.portOpen(), true);
     const status = await gw.status();
