@@ -2094,15 +2094,14 @@ html.dark .sidebar-project-context-menu-form input {
      Monokai equivalent — the theme is a dark theme — so these are the same
      roles on paper: the current line one step under the page, the selection and the
      caret in the app's blue. The page is a step under the conversation's `--workbench-bg`:
-     a file opened in the panel is a plate lying on the chat's page, and the four tabs —
-     `Source`, `Preview`, `Diff`, `Edit` — with the header above them are that plate, so the
+     a file opened in the panel is a plate lying on the chat's page, and the file mode menu and the header above it are that plate, so the
      two surfaces never read as one flat field. `scripts/build-ayu-monokai.mjs` reads these
-     numbers out of this block, so the Edit panel, its completion menu, the read view, the
+     numbers out of this block, so the Edit panel, its completion menu, the
      Markdown preview and the panel terminals are painted from it and cannot drift. */
   --editor-bg: #f4f4f7;
   --editor-fg: #1d1d1f;
   /* The code surface and the code ink, in the role names the components ask by:
-     a fence, a code chip and the read view ask for `--code-*`, and get the
+     a fence and a code chip ask for `--code-*`, and get the
      palette's page and ink. */
   --code-fg: var(--editor-fg);
   --editor-current-line: #eceef3;
@@ -2137,7 +2136,7 @@ html.dark .sidebar-project-context-menu-form input {
      nobody can name. `scripts/build-ayu-monokai.mjs` reads this role for
      `editorBracketMatch.background`, `editor.wordHighlightBackground` and
      `editor.selectionHighlightBackground`, and the sheet paints the matched bracket
-     from it, so one number answers the cursor in `Edit`, `Source` and a fenced block. */
+     from it, so one number answers the cursor in `Edit` and a fenced block. */
   --editor-highlight-plate: #e1e6f8;
   /* The plate the reader chose: the completion card's chosen row, and every list row
      under the keys. One step above the plate the cursor raised, because a chosen row
@@ -2354,8 +2353,7 @@ html.dark {
   --surface: #242424;
   --workbench-bg: #242424;
   /* The file's header rows ride the file's page here too: the editor's page (#1e1e1e), the
-     exact number the open file's text sits on, so the `Preview` / `Diff` / `Source` / `Edit`
-     strip is the top of the file and not a band over it. The panel's page (#242424) belongs
+     exact number the open file's text sits on, so the `Preview` / `Diff` / `Edit` menu belongs to the top of the file and not a band over it. The panel's page (#242424) belongs
      to the tab strip above, not to the file. */
   --file-header-bg: var(--editor-bg);
   --surface-muted: rgba(36, 36, 36, 0.72);
@@ -2486,15 +2484,14 @@ html.dark {
      `.file-viewer-panel` scope) paints with them, and Monaco, Prism and the
      Markdown preview inherit them.
      The page is the neutral #1e1e1e (2026-12, by request): the right panel's
-     document, its header rows and its four mode tabs, and Monaco in the `Edit`
-     tab, all read that one number. The page moved off Ayu Monokai's blue-black
+     document and header, and Monaco in the `Edit` tab, all read that one number. The page moved off Ayu Monokai's blue-black
      (#0b0e14) and the plates that sit **on** it moved with it — the current
      line, the widget card and the chosen row are neutral steps **above** the
      page now, because on a night page a plate is a lift, and a plate darker
      than the page it lies on reads as a hole. The syntax inks stay the theme's
      own hues: they are chosen to sit on a dark page, and they do. The generator
      (`scripts/build-ayu-monokai.mjs`, `EDITOR_SURFACE_OVERRIDES`) spells the
-     same numbers, so `Edit` paints the surface the `Source` tab paints. */
+     same numbers, so `Edit` and `Preview` share the same document surface. */
   --editor-bg: #1e1e1e;
   --editor-fg: #bfbdb6;
   --code-fg: var(--editor-fg);
@@ -6761,8 +6758,7 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   --tab-plate-active: color-mix(in srgb, var(--text) 7%, transparent);
   /* The border between two segments of a flush strip: the seam is the row's own
      hairline ink, `--separator` — the same line the strip meets at its top edge (the
-     tab strip's divider, the file header's bottom border). A strip of Source /
-     Preview / Diff / Edit tabs sits directly under that line, so a seam mixed stronger
+     tab strip's divider, the file header's bottom border). The artifact panel's Source/Preview tabs sit directly under that line, so a seam mixed stronger
      than it read as a grid drawn over the header: the verticals were darker than the
      horizontal they met, and the strip looked boxed in rather than continued.
      The dark theme's is a **deep** gray instead (see `html.dark`): there the plates are
@@ -11626,7 +11622,7 @@ html.dark {
    the fences and the code surfaces. Everything the panel draws reaches these
    through the role names it already uses — `--bg`, `--text`, `--border`,
    `--code-surface` — so no component carries a colour, the Markdown preview and
-   the source view of one file agree, and Monaco (whose theme is generated from
+   the file preview and editor agree, and Monaco (whose theme is generated from
    the same file) sits on the same page. Keep the list on roles only. */
 .file-viewer-shell,
 .file-viewer-content,
@@ -11687,7 +11683,7 @@ html.dark {
   font-size: 1em;
 }
 /* A nested list's rail is the editor's own indent guide: the same tone the
-   source view draws for nesting, so a list's depth reads the same in both
+   editor draws for nesting, so a list's depth reads the same in both
    modes, and a deep list does not need six bullet shapes to be followed. */
 .markdown-file-preview li > ul,
 .markdown-file-preview li > ol {
@@ -11713,14 +11709,14 @@ html.dark {
 }
 /* A fenced block in the preview is the component's own card, and the app's flat
  * rule holds here too: no outline, the palette's surface step carries it. Its
- * tokens are Prism's, coloured from the same tokens as the source view, so
+ * tokens are Prism's, coloured from the same tokens as the editor theme, so
  * fenced TypeScript in a Markdown file is the ink of a `.ts` file. */
 .markdown-file-preview .markdown-code-body > pre {
   border: 0;
   border-radius: 0;
   margin: 0;
 }
-/* Raw HTML written inside Markdown keeps its own tags' ink in the source view
+/* Raw HTML written inside Markdown is rendered as prose in Preview
    (Prism's markup grammar, through the palette's tag rose and amber
    attributes); rendered, it is prose, so it takes the document's ink. */
 .markdown-file-preview :is(div, section, details, summary, span)[class] > p {
@@ -12675,7 +12671,7 @@ body .monaco-editor .bracket-match {
   flex-basis: var(--panel-header-control-h);
 }
 
-/* The mode switch is text (Preview / Source, Split / Unified), so only its height is
+/* The file mode menu and artifact tabs use text labels (Preview / Diff / Edit, Split / Unified), so only its height is
    capped: the row is the header's, the width stays the label's. */
 .file-viewer-toolbar .file-viewer-mode-button,
 .artifact-panel-toolbar .file-viewer-mode-button {
@@ -13002,7 +12998,7 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   justify-content: flex-start;
 }
 
-/* The strip is the row's last thing, so it closes the row: its trailing tab's plate
+/* The file mode menu is the row's last thing, so it closes the row: its trailing tab's plate
    meets the header's right edge. The row's inline-end padding sat behind the strip as
    a band of bare header — a gap after "Edit" that made the strip look like it stopped
    short of the row it ends. The strip takes that padding back. The number is the row's
@@ -13029,7 +13025,7 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   font-weight: var(--fw-regular);
 }
 
-/* No line on the strip's edges: not before "Source", not after "Edit" (2026-12, by
+/* No line on the artifact strip's edges: not before "Source", not after "Preview" (2026-12, by
    request), and nothing under the active tab. The row's own `border-bottom` is the only
    rule the strip meets, and the seams between the tabs are the tabs' own. A line at
    either end painted a seam between the strip and the controls around it, and the inset
@@ -23215,7 +23211,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 
 /* In the panel's head rows the segment's height is the row's, not a control cap: the
    strip stretches and the tab fills it, so the plate reaches the row's own rule top and
-   bottom, the way `Source` and `Edit` reach the file header's. Scoped to the two rows
+   bottom, the way the file mode menu and Edit toolbar reach the file header's. Scoped to the two rows
    that stretch the strip: a strip centred in a dialog form has no row height to fill,
    and there the base rule's `--panel-header-control-h` is its size. */
 .git-panel-toolbar > .git-tabs > .git-tab,
